@@ -132,6 +132,34 @@ namespace Mammon
 		}
 	}
 
+	namespace
+	{
+		// the height of the phone's status bar above the canvas (its screen is the canvas plus the bar)
+		int StatusBarHeight(int a_h)
+		{
+			auto bar = [](int a_screenH) {
+				const float H = float(a_screenH);
+				return int(H * 0.018f) + int(std::max(14.0f, H * 0.04f) * 1.45f) + 1;
+			};
+			for (int sh = a_h; sh < a_h * 2 + 64; ++sh)
+				if (sh - bar(sh) >= a_h) return sh - a_h;
+			return 0;
+		}
+
+		// the phone's scan lines (StarPhone Pro Max FillBackground, as Squad Link and Mission Board): every fourth
+		// screen row, counted on the screen, so shifted by the status bar above the canvas. They run over the whole
+		// picture, panels included, so they meet the phone's own lines. Light rows on the dark theme, dark rows on the
+		// light one (light rows would vanish there).
+		void Scanlines(Canvas& c, const Theme& t)
+		{
+			const int top = StatusBarHeight(c.H());
+			const Rgb col = t.dark ? t.ink : Hex(0x000000);
+			const float a = t.dark ? 0.025f : 0.035f;
+			for (int y = 0; y < c.H(); ++y)
+				if ((y + top) % 4 == 0) c.Fill(0, y, c.W(), 1, col, a);
+		}
+	}
+
 	struct App::Layout
 	{
 		int   W = 0, H = 0;
@@ -196,6 +224,7 @@ namespace Mammon
 		if (tickerOn) DrawTicker(c, t, g);
 		DrawPrompts(c, t, g);
 		if (m_order.open) DrawOrder(c, t, g);
+		Scanlines(c, t);
 		return c.Take();
 	}
 
