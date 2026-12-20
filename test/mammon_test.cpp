@@ -6,6 +6,7 @@
 // Exit code 0 = all passed.
 
 #include "core/app.h"
+#include "core/ssse.h"
 #include "core/util.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -18,7 +19,9 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 
 using namespace Mammon;
@@ -202,6 +205,289 @@ namespace
 		CHECK(Clock(9, 5) == "09:05");
 	}
 
+
+	// ---- the Settled Systems market, with a fake mod ----
+
+	struct FakeSsse
+	{
+		// what the "mod" holds
+		std::vector<std::string> names = { "Stroud-Eklund", "Nova Galactic", "HopeTech", "Deep Core Mining", "Ryujin Industries", "Nova Galactica" };
+		std::vector<double>      prices = { 862, 1240, 211, 333, 2051, 98 };
+		std::vector<int>         held = { 0, 5, 0, 0, 0, 0 };
+		std::vector<double>      cost = { 0, 6000, 0, 0, 0, 0 };
+		double                   cash = 20000;
+		int                      open = 1;
+		double                   ut = 13.5;
+		int                      serial = 1;
+		bool                     answerSnapshots = true;
+		int                      tradeCode = 0;  // 0: the real outcome
+		int                      asked = 0, namesAsked = 0, historyAsked = 0, trades = 0;
+
+		std::vector<std::string> Snapshot() const
+		{
+			std::vector<std::string> out;
+			char                     buf[512];
+			std::string              head = "3," + std::to_string(serial) + ",1";
+			const double             m[22] = { double(open), ut, 9, 17, open ? 3.5 : 16, 40, 4, 8, cash, 0.02, 10, 0, 0, 0, 1000, 7, 24, ut, 0, 0, 0, 0 };
+			for (const double v : m) {
+				std::snprintf(buf, sizeof(buf), ",%g", v);
+				head += buf;
+			}
+			out.push_back(head);
+			for (std::size_t i = 0; i < prices.size(); ++i) {
+				std::snprintf(buf, sizeof(buf), "%g,%g,%g,%g,%g,%g,%g,%d,%g,%d,%d,%d,%g,1", prices[i], prices[i] * 0.98, prices[i] * 0.99, prices[i] * 1.02,
+					prices[i] * 0.97, prices[i], 2.0, held[i], cost[i], int(i % 8), int(100 + i), 100000, prices[i]);
+				out.push_back(buf);
+			}
+			out.insert(out.end(), { "", "", "", "" });
+			return out;
+		}
+	};
+
+	class FakeBridge : public SsseBridge
+	{
+	public:
+		explicit FakeBridge(FakeSsse& a_mod) : mod(a_mod) {}
+		FakeSsse&                       mod;
+		std::vector<std::function<void(SsseMarket&)>> queue;
+
+		bool AskSnapshot() override
+		{
+			++mod.asked;
+			if (mod.answerSnapshots) queue.push_back([s = mod.Snapshot()](SsseMarket& m) { m.OnSnapshot(s); });
+			return true;
+		}
+		bool AskName(int a_stable) override
+		{
+			++mod.namesAsked;
+			const std::string n = mod.names[std::size_t(a_stable - 100)];
+			queue.push_back([a_stable, n](SsseMarket& m) { m.OnName(a_stable, n); });
+			return true;
+		}
+		bool AskHistory(int a_index, int a_stable, History a_kind, int a_count) override
+		{
+			++mod.historyAsked;
+			std::vector<double> v;
+			const int           n = a_kind == History::kIntraday ? 5 : a_count;
+			for (int i = 0; i < n; ++i) v.push_back(mod.prices[std::size_t(a_index)] * (0.95 + 0.01 * i));
+			queue.push_back([a_stable, a_kind, a_count, v](SsseMarket& m) { m.OnHistory(a_stable, a_kind, a_count, v); });
+			return true;
+		}
+		bool AskTrade(int a_index, int a_stable, int a_qty) override
+		{
+			++mod.trades;
+			int code = mod.tradeCode;
+			if (!code) {
+				const double p = std::round(mod.prices[std::size_t(a_index)]);
+				const double g = p * std::abs(a_qty), fee = std::max(std::ceil(g * 0.02), 10.0);
+				if (a_qty > 0) {
+					mod.cash -= g + fee;
+					mod.held[std::size_t(a_index)] += a_qty;
+					mod.cost[std::size_t(a_index)] += g;
+					code = 1;
+				} else {
+					mod.cash += g - fee;
+					mod.held[std::size_t(a_index)] += a_qty;
+					code = 2;
+				}
+				++mod.serial;
+			}
+			queue.push_back([a_stable, a_qty, code](SsseMarket& m) { m.OnTrade(a_stable, a_qty, code); });
+			return true;
+		}
+		void Drain(SsseMarket& a_market) override
+		{
+			auto q = std::move(queue);
+			queue.clear();
+			for (auto& f : q) f(a_market);
+		}
+	};
+
+	void TestSsseParse()
+	{
+		FakeSsse     mod;
+		SsseSnapshot s;
+		CHECK(ParseSnapshot(mod.Snapshot(), s));
+		CHECK(s.rows.size() == 6);
+		CHECK(s.market.size() == 22);
+		CHECK(s.rows[1].held == 5 && s.rows[1].stable == 101);
+		auto bad = mod.Snapshot();
+		bad[0] = "2,1,1";
+		CHECK(!ParseSnapshot(bad, s));
+		bad = mod.Snapshot();
+		bad[2] = "1,2,3";
+		CHECK(!ParseSnapshot(bad, s));
+		CHECK(!ParseSnapshot({}, s));
+
+		CHECK(MakeTicker("Stroud-Eklund", {}) == "STEK" || MakeTicker("Stroud-Eklund", {}).size() >= 3);
+		CHECK(MakeTicker("Ryujin", {}) == "RJN");
+		CHECK(MakeTicker("Nova Galactic", {}) == "NOVG");
+		CHECK(MakeTicker("Deep Core Mining", {}) == "DCM");
+		CHECK(MakeTicker("HopeTech", {}) == "HOPT");
+		CHECK(MakeTicker("Nova Galactic", { "NOVG" }) != "NOVG");
+		std::printf("tickers: %s %s %s\n", MakeTicker("Stroud-Eklund", {}).c_str(), MakeTicker("The Trident Luxury Lines", {}).c_str(),
+			MakeTicker("Enhance!", {}).c_str());
+	}
+
+	void TestSsseMarket()
+	{
+		FakeSsse   mod;
+		SsseMarket m(std::make_unique<FakeBridge>(mod));
+		int64_t    now = 5000;
+		m.SetTime(100.0);
+		CHECK(m.State() == MarketState::kConnecting);
+		m.Poll(now, {});   // asks
+		CHECK(m.Poll(now += 500, {}));  // takes the snapshot, asks the names
+		CHECK(m.State() == MarketState::kReady);
+		CHECK(m.Companies().size() == 6);
+		CHECK(m.Companies()[0].ticker == "#100");
+		m.Poll(now += 500, { 0, 1 });  // names come
+		CHECK(m.Companies()[1].name == "Nova Galactic");
+		CHECK(m.Companies()[1].key == "s101");
+		std::set<std::string> tickers;
+		for (const auto& c : m.Companies()) tickers.insert(c.ticker);
+		CHECK(tickers.size() == 6);
+		CHECK(m.IsOpen());
+		CHECK(m.HourOfDay() == 13 && m.MinuteOfHour() == 30);
+		m.SetTime(100.25);
+		CHECK(m.MinuteOfHour() == 45);
+		CHECK(std::fabs(m.Cash() - 20000) < 1e-6);
+		CHECK(m.Owned(1) == 5);
+		CHECK(std::fabs(m.Holdings().at(1).cost - 1200) < 1e-6);
+		CHECK(m.FeeFor(100) == 10 && m.FeeFor(1000) == 20);
+		// the curves of the visible rows were asked for
+		m.Poll(now += 500, { 0, 1 });
+		CHECK(m.Spark(1, 18).size() == 5);
+		CHECK(m.Spark(1, 18).back() == 1240);
+		(void)m.History(1, Range::kMonth);  // the screen wants a month
+		m.Poll(now += 500, {});
+		m.Poll(now += 500, {});
+		CHECK(m.History(1, Range::kMonth).size() == 30);
+
+		// buying waits for the mod's answer
+		const int max = m.MaxBuy(1);
+		CHECK(max > 0 && 1240.0 * max + m.FeeFor(1240.0 * max) <= 20000);
+		CHECK(m.Trade(1, max + 1).code == TradeResult::kNoMoney);
+		auto r = m.Trade(1, 3);
+		CHECK(r.code == TradeResult::kPending);
+		CHECK(std::fabs(r.total - (3 * 1240 + 75)) < 1e-6);
+		CHECK(m.Trade(1, 1).code == TradeResult::kRejected);  // one order at a time
+		m.Poll(now += 500, {});
+		TradeNotice n;
+		CHECK(m.TakeTrade(n));
+		CHECK(n.result.code == TradeResult::kOk && n.qty == 3 && n.company == 1);
+		CHECK(!m.TakeTrade(n));
+		m.Poll(now += 500, {});  // the snapshot after the trade
+		m.Poll(now += 500, {});
+		CHECK(m.Owned(1) == 8);
+		CHECK(m.Cash() < 20000 - 3 * 1240);
+		// the mod says no
+		mod.tradeCode = 3;
+		CHECK(m.Trade(1, 1).code == TradeResult::kPending);
+		m.Poll(now += 500, {});
+		CHECK(m.TakeTrade(n) && n.result.code == TradeResult::kNoMoney);
+		mod.tradeCode = 8;
+		CHECK(m.Trade(1, -1).code == TradeResult::kPending);
+		m.Poll(now += 500, {});
+		CHECK(m.TakeTrade(n) && n.result.code == TradeResult::kClosed);
+		CHECK(m.Trade(1, -100).code == TradeResult::kNoShares);
+
+		// closed
+		mod.open = 0;
+		m.Poll(now += 500, {});  // the snapshot asked after the last trade (still open)
+		m.Poll(now += SsseMarket::kRefreshMs, {});
+		m.Poll(now += 500, {});
+		CHECK(!m.IsOpen());
+		CHECK(m.UntilOpen() > 15.0);
+		CHECK(m.Trade(1, 1).code == TradeResult::kClosed);
+		// a refresh every few seconds only
+		const int asked = mod.asked;
+		m.Poll(now += 1000, {});
+		CHECK(mod.asked == asked);
+
+		// a mod that never answers: offline after the timeout
+		FakeSsse   quiet;
+		quiet.answerSnapshots = false;
+		SsseMarket q(std::make_unique<FakeBridge>(quiet));
+		q.Poll(1000, {});
+		CHECK(q.State() == MarketState::kConnecting);
+		q.Poll(1000 + SsseMarket::kTimeoutMs + 1, {});
+		CHECK(q.State() == MarketState::kOffline);
+		CHECK(q.Trade(0, 1).code == TradeResult::kOffline);
+	}
+
+	class LiveHost : public FakeHost
+	{
+	public:
+		FakeSsse* mod = nullptr;
+		std::unique_ptr<Market> LiveMarket() override { return std::make_unique<SsseMarket>(std::make_unique<FakeBridge>(*mod)); }
+	};
+
+	void TestLiveApp()
+	{
+		FakeSsse mod;
+		LiveHost host;
+		host.mod = &mod;
+		App app(host);
+		Event   e;
+		e.type = kOpen;
+		app.OnEvent(e);
+		CHECK(!app.GetMarket().Demo());
+		Save(app.Render(), "live_636x566_0_connecting");
+		Event t;
+		t.type = kTimer;
+		for (int i = 0; i < 4; ++i) {
+			host.now += 500;
+			app.OnEvent(t);
+		}
+		CHECK(app.GetMarket().Companies().size() == 6);
+		CHECK(app.GetMarket().Companies()[1].name == "Nova Galactic");
+		Save(app.Render(), "live_636x566_1_depot");
+		// buy two of the selected company from the "all" tab
+		Event k;
+		k.type = kKey;
+		k.key = kRight;
+		app.OnEvent(k);
+		app.OnEvent(k);
+		CHECK(app.Tab() == App::kTabAll);
+		Save(app.Render(), "live_636x566_2_all");
+		k.key = kEnter;
+		app.OnEvent(k);
+		CHECK(app.OrderOpen());
+		k.key = kDown;
+		app.OnEvent(k);
+		app.OnEvent(k);
+		k.key = kRight;  // confirm is the default action
+		app.OnEvent(k);
+		k.key = kEnter;
+		app.OnEvent(k);
+		CHECK(!app.OrderOpen());
+		CHECK(mod.trades == 1);
+		for (int i = 0; i < 4; ++i) {
+			host.now += 500;
+			app.OnEvent(t);
+		}
+		CHECK(app.GetMarket().Holdings().size() == 2);
+		// watchlist by stable id, saved apart from the demo's
+		k.key = kEnter;
+		mod.open = 0;
+		host.now += SsseMarket::kRefreshMs;
+		app.OnEvent(t);
+		host.now += 500;
+		app.OnEvent(t);
+		CHECK(!app.GetMarket().IsOpen());
+		app.OnEvent(k);  // closed: Enter watches
+		CHECK(app.Watch().size() == 1);
+		CHECK(host.character.count("watch.ssse") == 1 && host.character["watch.ssse"].rfind("s1", 0) == 0);
+		CHECK(host.character.count("demo") == 0);
+		Save(app.Render(), "live_636x566_3_closed");
+		while (app.Tab() != App::kTabOptions) {
+			k.key = kLeft;
+			app.OnEvent(k);
+		}
+		Save(app.Render(), "live_636x566_4_options");
+	}
+
 	void TestApp()
 	{
 		FakeHost host;
@@ -348,6 +634,9 @@ int main(int argc, char** argv)
 	TestTrade();
 	TestText();
 	TestApp();
+	TestSsseParse();
+	TestSsseMarket();
+	TestLiveApp();
 	Shots(636, 566, "636x566");
 	Shots(1332, 990, "1332x990");
 	Shots(756, 1240, "756x1240");

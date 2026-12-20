@@ -2,7 +2,7 @@
 includes("lib/commonlibsf")
 
 set_project("Mammon")
-set_version("0.1.1")
+set_version("0.2.0")
 set_languages("c++23")
 set_warnings("allextra")
 
@@ -12,7 +12,7 @@ add_requires("stb")  -- stb_truetype: text; stb_image_write: pictures of the scr
 
 -- the app core: market, texts, drawing (no game headers; also used by the test)
 local core_files = { "src/core/util.cpp", "src/core/canvas.cpp", "src/core/market.cpp", "src/core/text.cpp",
-                     "src/core/app.cpp", "src/core/view.cpp" }
+                     "src/core/app.cpp", "src/core/view.cpp", "src/core/ssse.cpp" }
 
 target("Mammon")
     add_rules("commonlibsf.plugin", {
@@ -20,7 +20,7 @@ target("Mammon")
         author = "The-Commander-J",
         description = "Stock exchange app for StarPhone Pro Max"
     })
-    add_files("src/plugin.cpp", core_files)
+    add_files("src/plugin.cpp", "src/ssse_game.cpp", core_files)
     add_includedirs("src", "include")
     add_packages("stb")
     add_cxflags("/utf-8")

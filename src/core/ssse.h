@@ -1,0 +1,166 @@
+// The market of the Settled Systems Stock Exchange mod (by X2357), read and traded through its own Papyrus functions.
+// Nothing of the mod is copied: prices, names and the portfolio come from the running game.
+//
+// The mod answers on the Papyrus thread, later than the app asks. SsseBridge carries the questions to the game and
+// keeps the answers until Poll() hands them to the market (Drain), so the market only changes under the app's lock.
+//
+// The mod's display snapshot (protocol 3), one string a line:
+//   line 0: 3, serial, epoch, then 22 market numbers (open 1 / closed 0 / < 0 unavailable, UT hour, open hour,
+//           close hour, hours to the next change, session, slot, slots a session, cash, fee rate, fee minimum,
+//           holdings value, .., .., share limit, ledger stamp, ..)
+//   one line a company: price, previous close, open, high, low, base, change, held, cost basis, sector, stable id,
+//           shares outstanding, IPO price, listed (1/0)
+//   four lines at the end: news, news size, option positions, option history
+#pragma once
+
+#include "core/market.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace Mammon
+{
+	struct SsseRow
+	{
+		double price = 0, prev = 0, open = 0, high = 0, low = 0, base = 0, change = 0;
+		int    held = 0;
+		double cost = 0;  // all shares together
+		int    sector = 0, stable = 0, outstanding = 0;
+		double ipo = 0;
+		bool   listed = true;
+	};
+
+	struct SsseSnapshot
+	{
+		int                  serial = 0;
+		double               epoch = 0;
+		std::vector<double>  market;  // 22 numbers
+		std::vector<SsseRow> rows;
+	};
+
+	// false for anything that is not a complete protocol 3 snapshot
+	bool ParseSnapshot(const std::vector<std::string>& a_lines, SsseSnapshot& a_out);
+
+	// a short code for a company name ("Stroud-Eklund" -> "STRD"), not one of a_taken
+	std::string MakeTicker(const std::string& a_name, const std::vector<std::string>& a_taken);
+
+	class SsseMarket;
+
+	class SsseBridge
+	{
+	public:
+		enum class History { kIntraday, kCloses };
+
+		virtual ~SsseBridge() = default;
+		// each returns false when the game did not take the call; the answer comes later through Drain
+		virtual bool AskSnapshot() = 0;
+		virtual bool AskName(int a_stable) = 0;
+		virtual bool AskHistory(int a_index, int a_stable, History a_kind, int a_count) = 0;
+		virtual bool AskTrade(int a_index, int a_stable, int a_qty) = 0;  // a_qty > 0 buys
+		// hands the answers that came in to the market (SsseMarket::On...)
+		virtual void Drain(SsseMarket& a_market) = 0;
+	};
+
+	class SsseMarket : public Market
+	{
+	public:
+		static constexpr int64_t kRefreshMs = 10000;  // a new snapshot this often while the app is open
+		static constexpr int64_t kTimeoutMs = 15000;  // an answer that did not come by then is given up
+
+		explicit SsseMarket(std::unique_ptr<SsseBridge> a_bridge);
+
+		// answers (from SsseBridge::Drain)
+		void OnSnapshot(const std::vector<std::string>& a_lines);
+		void OnName(int a_stable, const std::string& a_name);
+		void OnHistory(int a_stable, SsseBridge::History a_kind, int a_count, const std::vector<double>& a_values);
+		// a_code: the mod's answer to Buy / Sell (1 bought, 2 sold, 3 no money, 4 no shares, 5 quantity, 6 offline,
+		// 7 reversed, 8 closed; 0 no answer)
+		void OnTrade(int a_stable, int a_qty, int a_code);
+
+		// Market
+		bool        Demo() const override { return false; }
+		void        SetTime(double a_gameHours) override { m_time = a_gameHours; }
+		double      Time() const override { return m_time; }
+		MarketState State() const override;
+		int         SectorScheme() const override { return 1; }
+		bool        Poll(int64_t a_nowMs, const std::vector<int>& a_visible) override;
+		bool        Waiting() const override;
+		bool        TakeTrade(TradeNotice& a_out) override;
+
+		const std::vector<Company>& Companies() const override { return m_companies; }
+		Quote                       QuoteOf(int a_company) const override;
+		std::vector<double>         History(int a_company, Range a_range) const override;
+		std::vector<double>         Spark(int a_company, int a_count) const override;
+
+		double                        Cash() const override;
+		const std::map<int, Holding>& Holdings() const override { return m_holdings; }
+		TradeResult                   Trade(int a_company, int a_qty) override;
+
+		std::vector<std::pair<int, double>> Movers(int a_count) const override;
+
+		std::string Save() const override { return {}; }
+		void        Load(const std::string&) override {}
+		void        Reset() override {}
+
+		bool                             IsOpen() const override;
+		int                              HourOfDay() const override;
+		int                              MinuteOfHour() const override;
+		double                           UntilOpen() const override;
+		int                              MaxBuy(int a_company) const override;
+		double                           FeeFor(double a_value) const override;
+		int                              DaySlots() const override;
+		std::vector<std::pair<int, int>> DayMarks() const override;
+
+		// for the tests
+		const SsseSnapshot& Snapshot() const { return m_snap; }
+
+	private:
+		struct Series
+		{
+			std::string         key;  // session:slot:stamp it belongs to
+			std::vector<double> values;
+		};
+		struct Asked
+		{
+			int64_t at = 0;
+			bool    on = false;
+		};
+
+		double M(std::size_t a_i) const { return a_i < m_snap.market.size() ? m_snap.market[a_i] : 0.0; }
+		double UtNow() const;  // the UT hour now, moved on by the game time since the snapshot
+		std::string SessionKey() const;
+		void        Rebuild();  // companies and holdings from the snapshot and the names
+		const Series* Find(int a_company, SsseBridge::History a_kind, int a_count) const;
+		static std::string SeriesId(int a_stable, SsseBridge::History a_kind, int a_count);
+		void        AskHistory(int a_company, SsseBridge::History a_kind, int a_count, int64_t a_now, int& a_budget);
+
+		std::unique_ptr<SsseBridge> m_bridge;
+		SsseSnapshot                m_snap;
+		bool                        m_have = false;    // a snapshot came
+		bool                        m_failed = false;  // the last snapshot was empty or broken
+		double                      m_time = 0, m_snapTime = 0;
+		std::vector<Company>        m_companies;
+		std::map<int, Holding>      m_holdings;
+		std::map<int, std::string>  m_names;  // by stable id
+		std::map<std::string, Series> m_series;
+
+		Asked                        m_askedSnap;
+		int64_t                      m_lastSnap = -1;
+		bool                         m_snapSoon = false;
+		std::map<int, int64_t>       m_askedNames;
+		std::map<std::string, int64_t> m_askedSeries;
+		mutable std::vector<std::pair<int, int>> m_wanted;  // (company, range) the screen drew without data
+
+		struct Pending
+		{
+			bool        on = false;
+			int         company = -1, stable = -1, qty = 0;
+			double      total = 0, fee = 0;
+			int64_t     at = 0;
+		} m_pending;
+		std::vector<TradeNotice> m_notices;
+		int64_t                  m_now = 0;
+		bool                     m_changed = false;
+	};
+}

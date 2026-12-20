@@ -32,6 +32,7 @@ namespace Mammon
 		kUp, kDown,
 		kWidget,
 		kAppName,
+		kSent, kErrOffline, kErrRejected, kErrQty, kConnecting, kOffline, kWaitMarket, kOfflineText, kLiveNote,
 	};
 
 	struct Lang
@@ -40,7 +41,8 @@ namespace Mammon
 	};
 
 	const char* Tr(Lang a_lang, S a_id);
-	const char* SectorName(Lang a_lang, int a_sector);
+	// a_scheme 0: the demo's sectors, 1: the sectors of the Settled Systems market mod
+	const char* SectorName(Lang a_lang, int a_sector, int a_scheme = 0);
 
 	// 1.284 / 1,284
 	std::string Num(Lang a_lang, double a_value, int a_decimals = 0);

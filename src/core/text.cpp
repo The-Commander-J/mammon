@@ -112,6 +112,15 @@ namespace Mammon
 			{ S::kErrMoney, "Nicht genug Guthaben.", "Not enough cash." },
 			{ S::kErrShares, "So viele Aktien hast du nicht.", "You do not have that many shares." },
 			{ S::kWatchOn, "%s steht auf der Merkliste.", "%s is on your watchlist." },
+			{ S::kSent, "Auftrag an die B\xC3\xB6rse gesendet: %s \xC3\x97 %s \xE2\x80\xA6", "Order sent to the exchange: %s \xC3\x97 %s \xE2\x80\xA6" },
+			{ S::kErrOffline, "Die B\xC3\xB6rse antwortet gerade nicht.", "The exchange is not answering right now." },
+			{ S::kErrRejected, "Die B\xC3\xB6rse hat den Auftrag abgelehnt.", "The exchange turned the order down." },
+			{ S::kErrQty, "Diese Menge nimmt die B\xC3\xB6rse nicht an.", "The exchange does not take that quantity." },
+			{ S::kConnecting, "VERBINDE", "CONNECTING" },
+			{ S::kOffline, "OFFLINE", "OFFLINE" },
+			{ S::kWaitMarket, "Warte auf die Kurse der B\xC3\xB6rse \xE2\x80\xA6", "Waiting for the exchange's prices \xE2\x80\xA6" },
+			{ S::kOfflineText, "Die B\xC3\xB6rse antwortet nicht. L\xC3\xA4uft die Settled Systems Stock Exchange schon? Nach einem neuen Spielstand dauert es einen Moment.", "The exchange is not answering. Is the Settled Systems Stock Exchange running yet? After a new game it takes a moment." },
+			{ S::kLiveNote, "Kurse und Depot: Settled Systems Stock Exchange von X2357.", "Prices and portfolio: Settled Systems Stock Exchange by X2357." },
 			{ S::kWatchOff, "%s ist nicht mehr auf der Merkliste.", "%s left your watchlist." },
 			{ S::kUp, "%s legt %s zu", "%s up %s" },
 			{ S::kDown, "%s gibt %s nach", "%s down %s" },
@@ -131,9 +140,16 @@ namespace Mammon
 		return "?";
 	}
 
-	const char* SectorName(Lang a_lang, int a_sector)
+	const char* SectorName(Lang a_lang, int a_sector, int a_scheme)
 	{
 		if (a_sector < 0 || a_sector >= 8) return "?";
+		if (a_scheme == 1) {
+			static const char* const de[8] = { "Schiffbau", "Technik", "Konsum", "Finanzen & Medien", "Rohstoffe & Energie", "Verteidigung",
+				"Medizin & Biotech", "Transport & Luxus" };
+			static const char* const en[8] = { "Shipbuilding", "Technology", "Consumer", "Finance & media", "Resources & energy", "Defence",
+				"Medical & biotech", "Transport & luxury" };
+			return a_lang.en ? en[a_sector] : de[a_sector];
+		}
 		return a_lang.en ? kSectorsEn[a_sector] : kSectorsDe[a_sector];
 	}
 

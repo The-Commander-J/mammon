@@ -97,6 +97,21 @@ namespace Mammon
 		return h < kOpenHour ? kOpenHour - h : 24.0 - h + kOpenHour;
 	}
 
+	std::vector<std::pair<int, int>> Market::DayMarks() const
+	{
+		std::vector<std::pair<int, int>> out;
+		for (int hh = kOpenHour; hh <= kCloseHour; hh += 2) out.emplace_back(hh - kOpenHour + 1, hh);
+		return out;
+	}
+
+	int Market::FindKey(const std::string& a_key) const
+	{
+		const auto& cs = Companies();
+		for (int i = 0; i < int(cs.size()); ++i)
+			if (cs[std::size_t(i)].key == a_key) return i;
+		return -1;
+	}
+
 	int Market::Find(const std::string& a_ticker) const
 	{
 		const auto& cs = Companies();
@@ -161,6 +176,7 @@ namespace Mammon
 			{ "ENHC", "Enhance!", 6, 230, 1.0 },            { "TRID", "Trident Luxury Lines", 7, 720, 0.9 },
 			{ "NATT", "New Atlantis Transit", 7, 95, 0.6 },  { "XPRS", "Kreet Express", 7, 120, 1.4 },
 		};
+		for (auto& c : m_companies) c.key = c.ticker;
 	}
 
 	double DemoMarket::PriceAt(int a_company, int64_t a_hour) const

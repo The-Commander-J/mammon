@@ -14,7 +14,9 @@ namespace Mammon
 		constexpr const char* kKeySettings = "settings";
 		constexpr const char* kKeyDemo = "demo";
 		constexpr const char* kKeyWatch = "watch";
+		constexpr const char* kKeyWatchLive = "watch.ssse";
 		constexpr int         kTimerMs = 2000;
+		constexpr int         kTimerLiveMs = 500;  // a market in another mod answers in between: look for its answers often
 		constexpr int64_t     kToastMs = 6000;
 
 		std::string Format(const char* a_fmt, const std::string& a, const std::string& b = {}, const std::string& c = {})
@@ -79,12 +81,21 @@ namespace Mammon
 	{
 		std::string v;
 		if (m_host.StoreGet(false, kKeySettings, v)) m_settings.Load(v);
-		m_market->Reset();
-		if (m_host.StoreGet(true, kKeyDemo, v)) m_market->Load(v);
+		if (m_market->Demo())
+			if (auto live = m_host.LiveMarket()) {
+				m_market = std::move(live);
+				m_host.Log("live market found: prices and portfolio come from it");
+			}
+		const bool demo = m_market->Demo();
+		if (demo) {
+			m_market->Reset();
+			if (m_host.StoreGet(true, kKeyDemo, v)) m_market->Load(v);
+		}
 		m_watch.clear();
-		if (m_host.StoreGet(true, kKeyWatch, v))
+		// the live market's companies arrive later: keep its keys as saved
+		if (m_host.StoreGet(true, demo ? kKeyWatch : kKeyWatchLive, v))
 			for (const auto& t : Split(v, ','))
-				if (m_market->Find(t) >= 0) m_watch.insert(t);
+				if (!t.empty() && (!demo || m_market->FindKey(t) >= 0)) m_watch.insert(t);
 		m_tab = m_settings.start == 0 ? kTabDepot : m_settings.start == 1 ? kTabAll : kTabWatch;
 		m_loaded = true;
 	}
@@ -97,11 +108,13 @@ namespace Mammon
 
 	void App::SaveDemo()
 	{
-		const auto s = m_market->Save();
-		m_host.StoreSet(true, kKeyDemo, &s);
+		if (m_market->Demo()) {
+			const auto s = m_market->Save();
+			m_host.StoreSet(true, kKeyDemo, &s);
+		}
 		std::string w;
 		for (const auto& t : m_watch) w += (w.empty() ? "" : ",") + t;
-		m_host.StoreSet(true, kKeyWatch, &w);
+		m_host.StoreSet(true, m_market->Demo() ? kKeyWatch : kKeyWatchLive, &w);
 	}
 
 	void App::Refresh()
@@ -154,7 +167,7 @@ namespace Mammon
 			for (const auto& [c, h] : m_market->Holdings()) out.push_back(c);
 		} else if (m_tab == kTabWatch) {
 			for (int i = 0; i < int(cs.size()); ++i)
-				if (m_watch.count(cs[std::size_t(i)].ticker)) out.push_back(i);
+				if (m_watch.count(cs[std::size_t(i)].key)) out.push_back(i);
 		} else if (m_tab == kTabAll) {
 			for (int i = 0; i < int(cs.size()); ++i) out.push_back(i);
 			std::sort(out.begin(), out.end(), [&](int a, int b) { return cs[std::size_t(a)].ticker < cs[std::size_t(b)].ticker; });
@@ -216,8 +229,8 @@ namespace Mammon
 
 	void App::ToggleWatch(int a_company)
 	{
-		if (a_company < 0) return;
-		const auto& t = m_market->Companies()[std::size_t(a_company)].ticker;
+		if (a_company < 0 || a_company >= int(m_market->Companies().size())) return;
+		const auto& t = m_market->Companies()[std::size_t(a_company)].key;
 		const auto& n = m_market->Companies()[std::size_t(a_company)].name;
 		if (m_watch.erase(t)) {
 			Toast(Format(Tr(L(), S::kWatchOff), n));
@@ -252,8 +265,57 @@ namespace Mammon
 		case TradeResult::kClosed: Toast(Tr(l, S::kErrClosed), true); break;
 		case TradeResult::kNoMoney: Toast(Tr(l, S::kErrMoney), true); break;
 		case TradeResult::kNoShares: Toast(Tr(l, S::kErrShares), true); break;
+		case TradeResult::kPending:
+			// the other mod answers later (OnTimer -> TakeTrade)
+			Toast(Format(Tr(l, S::kSent), std::to_string(m_order.qty), co.ticker));
+			m_order.open = false;
+			break;
+		case TradeResult::kOffline: Toast(Tr(l, S::kErrOffline), true); break;
+		case TradeResult::kRejected: Toast(Tr(l, S::kErrRejected), true); break;
+		case TradeResult::kBadQty: Toast(Tr(l, S::kErrQty), true); break;
 		default: break;
 		}
+	}
+
+	bool App::PollMarket()
+	{
+		// the companies on the screen (their small curves), and the one under the cursor
+		std::vector<int> visible;
+		if (m_tab != kTabOptions) {
+			const auto rows = Rows();
+			const int  first = std::clamp(m_top[std::size_t(m_tab)], 0, std::max(0, int(rows.size()) - 1));
+			const int  sel = Selected();
+			if (sel >= 0) visible.push_back(sel);
+			for (int r = first; r < int(rows.size()) && r < first + m_rowsVisible; ++r) visible.push_back(rows[std::size_t(r)]);
+		}
+		bool changed = m_market->Poll(m_host.NowMs(), visible);
+		TradeNotice n;
+		while (m_market->TakeTrade(n)) {
+			const Lang  l = L();
+			const auto& cs = m_market->Companies();
+			const std::string tk = n.company >= 0 && n.company < int(cs.size()) ? cs[std::size_t(n.company)].ticker : "?";
+			switch (n.result.code) {
+			case TradeResult::kOk:
+				Toast(Format(Tr(l, n.qty > 0 ? S::kBought : S::kSold), std::to_string(std::abs(n.qty)), tk, Credits(l, n.result.total)));
+				m_host.Sound("ok");
+				break;
+			case TradeResult::kClosed: Toast(Tr(l, S::kErrClosed), true); break;
+			case TradeResult::kNoMoney: Toast(Tr(l, S::kErrMoney), true); break;
+			case TradeResult::kNoShares: Toast(Tr(l, S::kErrShares), true); break;
+			case TradeResult::kBadQty: Toast(Tr(l, S::kErrQty), true); break;
+			case TradeResult::kOffline: Toast(Tr(l, S::kErrOffline), true); break;
+			default: Toast(Tr(l, S::kErrRejected), true); break;
+			}
+			changed = true;
+		}
+		if (changed) {
+			// rows can come and go with a new snapshot
+			if (m_order.open && m_order.company >= int(m_market->Companies().size())) m_order.open = false;
+			auto& sel = m_sel[std::size_t(m_tab)];
+			sel = std::clamp(sel, 0, std::max(0, int(Rows().size()) - 1));
+			if (m_detail && Selected() < 0) m_detail = false;
+		}
+		return changed;
 	}
 
 	bool App::KeyOrder(int a_key)
@@ -308,7 +370,7 @@ namespace Mammon
 
 	bool App::KeyOptions(int a_key)
 	{
-		constexpr int kRows = 7;  // theme, language, start, chart, ticker, widget, reset
+		const int kRows = m_market->Demo() ? 7 : 6;  // theme, language, start, chart, ticker, widget, reset (demo only)
 		switch (a_key) {
 		case kUp: m_optRow = std::max(0, m_optRow - 1); return true;
 		case kDown: m_optRow = std::min(kRows - 1, m_optRow + 1); return true;
@@ -335,7 +397,7 @@ namespace Mammon
 				return true;
 			}
 		case kEnter:
-			if (m_optRow == 6) {
+			if (m_optRow == 6 && m_market->Demo()) {
 				const Lang l = L();
 				m_host.Dialog("reset", Tr(l, S::kResetTitle), Tr(l, S::kResetText), Tr(l, S::kResetYes), Tr(l, S::kResetNo));
 			}
@@ -393,7 +455,8 @@ namespace Mammon
 			Refresh();
 			if (a_ev.target == "settings") SetTab(kTabOptions);
 			m_host.SetPage("{ \"id\": \"mammon\", \"canvas\": \"mem:screen\", \"blocks\": [] }");
-			m_host.SetTimer("tick", kTimerMs);
+			m_host.SetTimer("tick", m_market->Demo() ? kTimerMs : kTimerLiveMs);
+			PollMarket();
 			UpdateWidget();
 			Show();
 			return 0;
@@ -411,11 +474,15 @@ namespace Mammon
 		case kTimer:
 			{
 				Refresh();
+				const bool news = PollMarket();
 				const int  minute = int(std::floor(m_market->Time() * 60.0));
 				const bool toastEnded = !m_toast.empty() && m_host.NowMs() >= m_toastUntil;
 				if (toastEnded) m_toast.clear();
-				// the clock in the header shows minutes; redraw only when it changes (or a message ends)
-				if (minute != m_drawnMinute || toastEnded) {
+				// the clock in the header shows minutes; redraw only when it changes (or a message ends, or the market sent news)
+				if (news) {
+					UpdateWidget();
+					Show();
+				} else if (minute != m_drawnMinute || toastEnded) {
 					if (minute / 60 != m_drawnMinute / 60) UpdateWidget();
 					Show();
 				}

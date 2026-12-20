@@ -8,6 +8,7 @@
 #include "StarPhoneAPI.h"
 #include "core/app.h"
 #include "core/util.h"
+#include "ssse_game.h"
 
 #include <algorithm>
 #include <chrono>
@@ -107,6 +108,8 @@ namespace
 		void SetTimer(const std::string& a_tag, int a_ms) override { g_api->SetTimer(g_app, a_tag.c_str(), uint32_t(std::max(0, a_ms)), 1); }
 
 		void Log(const std::string& a_text) override { REX::INFO("{}", a_text); }
+
+		std::unique_ptr<Mammon::Market> LiveMarket() override { return MakeSsseMarket(); }
 
 		// The canvas page fills the phone's screen under the status bar. Its size follows PhoneTest.ini the way the
 		// phone works it out (Ui::Render / StatusBar of StarPhone Pro Max): the 756 x 1332 texture, screen_rotate,

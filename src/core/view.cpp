@@ -207,6 +207,12 @@ namespace Mammon
 		const int cx = g.pad, cw = W - 2 * g.pad, cy = g.contentY, ch = g.contentBottom - g.contentY;
 		if (m_tab == kTabOptions) {
 			DrawOptions(c, t, g, cx, cy, cw, ch);
+		} else if (m_market->Companies().empty()) {
+			// a market in another mod that has not answered (yet)
+			const bool off = m_market->State() == MarketState::kOffline;
+			c.Fill(cx, cy, cw, ch, t.panel, t.panelA);
+			c.Fill(cx, cy, cw, std::max(2, g.S(4)), off ? Hex(0xC9472F) : t.accent);
+			DrawEmpty(c, t, g, cx, cy + g.S(8), cw, Tr(L(), off ? S::kOfflineText : S::kWaitMarket));
 		} else if (m_tab == kTabDepot && g.wide) {
 			DrawDepot(c, t, g, cx, cy, cw, ch);
 		} else if (m_detail && !g.wide) {
@@ -246,8 +252,11 @@ namespace Mammon
 
 		// the status pill and the cash
 		const bool open = m_market->IsOpen();
+		const auto  state = m_market->State();
 		std::string status = std::string(open ? Tr(l, S::kOpen) : Tr(l, S::kClosed)) + " \xC2\xB7 " + Clock(m_market->HourOfDay(), m_market->MinuteOfHour()) + " UT";
-		if (m_market->Demo()) status = std::string(Tr(l, S::kDemo)) + " \xC2\xB7 " + status;
+		if (state == MarketState::kConnecting) status = Tr(l, S::kConnecting);
+		else if (state == MarketState::kOffline) status = Tr(l, S::kOffline);
+		status = std::string(m_market->Demo() ? Tr(l, S::kDemo) : m_market->Tag()) + " \xC2\xB7 " + status;
 		const float fs = g.F(9), gap = g.F(1.5f);
 		const int   tw = c.SpacedWidth(status, fs, gap);
 		const int   ph = g.S(17), pw = tw + g.S(26), px = g.W - g.pad - pw, py = g.S(8);
@@ -255,7 +264,7 @@ namespace Mammon
 		c.Frame(px, py, pw, ph, 1, Hex(0x8BE39C));
 		c.FillCircle(px + g.S(9), py + ph / 2, g.F(3.5f), open ? Hex(0x8FF0A8) : Hex(0xF3C63E));
 		c.Spaced(px + g.S(17), py + (ph - int(fs * 1.2f)) / 2 + 1, status, fs, gap, Hex(0xE9F5EA));
-		c.TextRight(g.W - g.pad, g.S(31), Credits(l, m_market->Cash()), g.F(19), t.headInk);
+		c.TextRight(g.W - g.pad, g.S(31), state == MarketState::kReady ? Credits(l, m_market->Cash()) : std::string("\xE2\x80\x94 Cr"), g.F(19), t.headInk);
 	}
 
 	void App::DrawTabs(Canvas& c, const Theme& t, const Layout& g)
@@ -270,7 +279,7 @@ namespace Mammon
 			              : i == kTabWatch ? Tr(l, S::kTabWatch)
 			              : i == kTabAll   ? Tr(l, S::kTabAll)
 			              : i == kTabOptions ? Tr(l, S::kTabOptions)
-			                                 : SectorName(l, i - kTabFirstSector);
+			                                 : SectorName(l, i - kTabFirstSector, m_market->SectorScheme());
 			Upper(n);
 			names.push_back(n);
 		}
@@ -362,7 +371,7 @@ namespace Mammon
 			const bool rising = q.ChangePct() >= 0;
 			int tx = x + g.S(12);
 			c.Text(tx, ry + g.S(5), co.ticker, g.F(14), ink, 1.0f, true);
-			if (m_watch.count(co.ticker)) Star(c, float(tx + c.TextWidth(co.ticker, g.F(14)) + g.S(9)), float(ry + g.S(12)), g.F(5), t.dark || isSel ? Hex(0xF3C63E) : Hex(0xC99A1E));
+			if (m_watch.count(co.key)) Star(c, float(tx + c.TextWidth(co.ticker, g.F(14)) + g.S(9)), float(ry + g.S(12)), g.F(5), t.dark || isSel ? Hex(0xF3C63E) : Hex(0xC99A1E));
 			const int nameW = std::max(g.S(40), w * 36 / 100);
 			c.Text(tx, ry + g.S(23), c.Fit(co.name, g.F(10), nameW), g.F(10), dim);
 			// the small curve
@@ -398,7 +407,7 @@ namespace Mammon
 		const int   ix = x + g.S(14), iw = w - g.S(28);
 		int         yy = y + g.S(12);
 
-		std::string lbl = std::string(SectorName(l, co.sector)) + " \xC2\xB7 " + co.ticker;
+		std::string lbl = std::string(SectorName(l, co.sector, m_market->SectorScheme())) + " \xC2\xB7 " + co.ticker;
 		Upper(lbl);
 		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);
 		yy += g.S(13);
@@ -440,14 +449,14 @@ namespace Mammon
 			loV -= padV, hiV += padV;
 			for (int i = 0; i < 3; ++i) c.Fill(ix, yy + g.S(4) + i * (chartH - g.S(14)) / 2, iw, 1, t.ink, 0.08f);
 			// the day fills up from the opening to the close (the first point is yesterday's close)
-			const std::size_t slots = range == 0 ? std::size_t(kCloseHour - kOpenHour + 2) : 0;
+			const std::size_t slots = range == 0 ? std::size_t(std::max(2, m_market->DaySlots())) : 0;
 			const auto pts = Points(hist, float(ix), float(yy + g.S(4)), float(iw), float(chartH - g.S(14)), loV, hiV, slots);
 			const Rgb  col = hist.back() >= hist.front() ? t.up : t.down;
 			c.AreaUnder(pts, yy + chartH, col, 0.14f);
 			Polyline(c, pts, g.F(2), col);
 			if (range == 0) {
-				for (int hh = kOpenHour; hh <= kCloseHour; hh += 2) {
-					const float fx = float(ix) + float(iw) * float(hh - kOpenHour + 1) / float(kCloseHour - kOpenHour + 1);
+				for (const auto& [slot, hh] : m_market->DayMarks()) {
+					const float fx = float(ix) + float(iw) * float(slot) / float(slots - 1);
 					c.Fill(int(fx), yy + g.S(4), 1, chartH - g.S(14), t.ink, 0.05f);
 					c.Text(int(fx) - g.S(10), yy + chartH - g.S(10), Clock(hh, 0), g.F(8), t.faint);
 				}
@@ -489,7 +498,7 @@ namespace Mammon
 			const int   tw = c.SpacedWidth(text, fs, sp);
 			c.Spaced(bx + (bw - tw) / 2, by + (bh - int(fs * 1.2f)) / 2, text, fs, sp, on ? t.btnOnInk : t.btnInk, off ? 0.4f : 1.0f);
 		};
-		const bool watched = m_watch.count(co.ticker) > 0;
+		const bool watched = m_watch.count(co.key) > 0;
 		if (open) {
 			const int bw = (iw - g.S(8)) / 2;
 			button(ix, bw, Tr(l, S::kBuy), m_tab != kTabDepot, false);
@@ -553,7 +562,7 @@ namespace Mammon
 			const int bw = value > 0 ? int(std::lround(double(w) * bySector[s] / value)) : 0;
 			c.Fill(bx, yy, std::min(bw, x + w - bx), barH, kSectorCol[s]);
 			bx += bw;
-			const std::string txt = std::string(SectorName(l, s)) + " " + Num(l, bySector[s] / value * 100.0) + (l.en ? "%" : " %");
+			const std::string txt = std::string(SectorName(l, s, m_market->SectorScheme())) + " " + Num(l, bySector[s] / value * 100.0) + (l.en ? "%" : " %");
 			const int         need = g.S(12) + c.TextWidth(txt, g.F(10)) + g.S(12);
 			if (lx + need <= x + w) {
 				c.Fill(lx, yy + barH + g.S(6), g.S(8), g.S(8), kSectorCol[s]);
@@ -626,6 +635,7 @@ namespace Mammon
 			{ S::kOptWidget, S::kOptWidgetSub, { Tr(l, S::kOn), Tr(l, S::kOff) }, m_settings.widget ? 0 : 1 },
 			{ S::kOptReset, S::kOptResetSub, {}, -1 },
 		};
+		if (!m_market->Demo()) rows.pop_back();  // the live market keeps its own portfolio
 		for (auto& r : rows)
 			for (auto& v : r.values) Upper(v);
 		const int rowH = g.S(40), gap = g.S(3);
@@ -661,9 +671,10 @@ namespace Mammon
 			if (r.values.empty()) c.TextRight(x + w - g.S(16), ry + g.S(12), "Enter", g.F(12), t.dim);
 		}
 		// what the demo is
-		if (m_market->Demo()) {
-			const int ny = y + visible * (rowH + gap) + g.S(4);
-			if (ny + g.S(16) <= y + h) c.Text(x + g.S(4), ny, std::string(Tr(l, S::kDemoNote)) + "  \xC2\xB7  v" + kVersion, g.F(10), t.faint);
+		{
+			const int ny = y + std::min(visible, int(rows.size())) * (rowH + gap) + g.S(4);
+			const S   note = m_market->Demo() ? S::kDemoNote : S::kLiveNote;
+			if (ny + g.S(16) <= y + h) c.Text(x + g.S(4), ny, std::string(Tr(l, note)) + "  \xC2\xB7  v" + kVersion, g.F(10), t.faint);
 		}
 	}
 
@@ -770,7 +781,7 @@ namespace Mammon
 
 		// side: buy / sell / watch
 		{
-			const S   names[3] = { S::kBuy, S::kSell, m_watch.count(co.ticker) ? S::kUnwatch : S::kWatch };
+			const S   names[3] = { S::kBuy, S::kSell, m_watch.count(co.key) ? S::kUnwatch : S::kWatch };
 			const int sw = iw / 3, sh = g.S(28);
 			for (int i = 0; i < 3; ++i) {
 				const int  sx = ix + i * sw;
@@ -815,7 +826,7 @@ namespace Mammon
 			yy += qbh + g.S(14);
 
 			// the sums
-			const double value = q.price * double(o.qty), fee = Fee(value);
+			const double value = q.price * double(o.qty), fee = m_market->FeeFor(value);
 			const double total = o.side == 0 ? value + fee : value - fee;
 			const double after = o.side == 0 ? m_market->Cash() - total : m_market->Cash() + total;
 			auto sumRow = [&](S label, const std::string& v, bool bold, Rgb col) {
@@ -833,7 +844,7 @@ namespace Mammon
 
 		// actions
 		const int ah = g.S(32), ay = y + hh - ah - g.S(30), aw = (iw - g.S(8)) / 2;
-		const S   confirm = o.side == 2 ? (m_watch.count(co.ticker) ? S::kUnwatch : S::kWatch) : o.side == 0 ? S::kConfirmBuy : S::kConfirmSell;
+		const S   confirm = o.side == 2 ? (m_watch.count(co.key) ? S::kUnwatch : S::kWatch) : o.side == 0 ? S::kConfirmBuy : S::kConfirmSell;
 		const std::string names[2] = { Tr(l, S::kCancel), Tr(l, confirm) };
 		const bool        blocked = o.side != 2 && !m_market->IsOpen();
 		for (int i = 0; i < 2; ++i) {

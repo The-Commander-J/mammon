@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.1.1";
+	inline constexpr const char* kVersion = "0.2.0";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -51,6 +51,8 @@ namespace Mammon
 		virtual int64_t NowMs() = 0;
 		virtual void SetTimer(const std::string& a_tag, int a_ms) = 0;  // 0 stops it
 		virtual void Log(const std::string& a_text) = 0;
+		// the market of a mod in the game, if there is one (asked when a game is loaded); nullptr: the demo
+		virtual std::unique_ptr<Market> LiveMarket() { return nullptr; }
 		virtual void CanvasSize(int& a_w, int& a_h)
 		{
 			a_w = 636;
@@ -115,6 +117,7 @@ namespace Mammon
 		void Show();     // draws and hands the picture to the phone
 		void UpdateWidget();
 		void Toast(const std::string& a_text, bool a_error = false);
+		bool PollMarket();  // news of the market (a mod answering later); true when the screen should be drawn again
 
 		std::vector<int> Rows() const;  // companies of the current tab (board tabs)
 		int              Selected() const;  // company under the cursor, -1 none

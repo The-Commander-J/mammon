@@ -24,6 +24,7 @@ namespace Mammon
 		int         sector = 0;
 		double      base = 100.0;  // demo: the price it swings around
 		double      vol = 1.0;     // demo: how far it swings
+		std::string key = {};      // stays the same between sessions (watchlist); the demo uses the ticker
 	};
 
 	enum class Range { kDay, kWeek, kMonth };
@@ -43,13 +44,24 @@ namespace Mammon
 
 	struct TradeResult
 	{
-		enum Code { kOk, kClosed, kNoMoney, kNoShares, kBadQty } code = kOk;
+		// kPending: the market answers later (TakeTrade)
+		enum Code { kOk, kClosed, kNoMoney, kNoShares, kBadQty, kPending, kOffline, kRejected } code = kOk;
 		double total = 0;  // credits paid (buy) or received (sell), fee included
 		double fee = 0;
 	};
 
 	// the fee for a trade worth a_value credits
 	inline double Fee(double a_value) { return a_value <= 0 ? 0.0 : std::max(kFeeMin, a_value * kFeeRate); }
+
+	// a trade the market answered after Trade() returned kPending
+	struct TradeNotice
+	{
+		int         company = -1;
+		int         qty = 0;  // > 0 bought, < 0 sold
+		TradeResult result;
+	};
+
+	enum class MarketState { kReady, kConnecting, kOffline };
 
 	class Market
 	{
@@ -80,15 +92,33 @@ namespace Mammon
 		virtual void        Load(const std::string& a_text) = 0;
 		virtual void        Reset() = 0;
 
-		// helpers on top
-		bool IsOpen() const;
-		int  HourOfDay() const;
-		int  MinuteOfHour() const;
+		// a market in another mod: whether it answers yet
+		virtual MarketState State() const { return MarketState::kReady; }
+		// the word in the header pill ("DEMO", "LIVE")
+		virtual const char* Tag() const { return Demo() ? "DEMO" : "LIVE"; }
+		// which sector names (text.h SectorName)
+		virtual int SectorScheme() const { return 0; }
+		// asks the other mod for news; a_visible: the companies on the screen. Returns true when something changed.
+		virtual bool Poll(int64_t /*a_nowMs*/, const std::vector<int>& /*a_visible*/) { return false; }
+		// still waiting for an answer of the other mod (the app polls faster then)
+		virtual bool Waiting() const { return false; }
+		virtual bool TakeTrade(TradeNotice& /*a_out*/) { return false; }
+
+		virtual bool IsOpen() const;
+		virtual int  HourOfDay() const;
+		virtual int  MinuteOfHour() const;
 		// game hours until the next opening (0 while open)
-		double UntilOpen() const;
-		int    Find(const std::string& a_ticker) const;
+		virtual double UntilOpen() const;
 		// the largest number of shares the cash buys at the current price, fee included
-		int MaxBuy(int a_company) const;
+		virtual int MaxBuy(int a_company) const;
+		virtual double FeeFor(double a_value) const { return Fee(a_value); }
+		// the day chart: points of a whole day, and (point, hour) for the hour marks
+		virtual int                              DaySlots() const { return kCloseHour - kOpenHour + 2; }
+		virtual std::vector<std::pair<int, int>> DayMarks() const;
+
+		// helpers on top
+		int Find(const std::string& a_ticker) const;
+		int FindKey(const std::string& a_key) const;
 		int Owned(int a_company) const;
 		double PortfolioValue() const;
 		double PortfolioCost() const;
