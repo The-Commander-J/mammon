@@ -6,6 +6,20 @@
 
 #include "SFSE/SFSE.h"
 
+#include "RE/Starfield.h"
+#include "RE/A/Array.h"
+#include "RE/G/GameVM.h"
+#include "RE/I/IObjectHandlePolicy.h"
+#include "RE/I/IStackCallbackSaveInterface.h"
+#include "RE/I/IVirtualMachine.h"
+#include "RE/O/Object.h"
+#include "RE/S/Struct.h"
+#include "RE/T/TESDataHandler.h"
+#include "RE/T/TESFile.h"
+#include "RE/T/TESForm.h"
+#include "RE/V/Variable.h"
+#include "RE/V/VirtualMachine.h"
+
 #include <cstring>
 #include <functional>
 #include <memory>
