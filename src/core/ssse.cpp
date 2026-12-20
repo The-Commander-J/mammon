@@ -218,11 +218,28 @@ namespace Mammon
 
 	void SsseMarket::OnTrade(int a_stable, int a_qty, int a_code)
 	{
-		if (!m_pending.on || m_pending.stable != a_stable) return;
+		if (!m_pending.on || m_pending.stable != a_stable) {
+			// the answer came after we stopped waiting: still say how it went (the next snapshot shows it anyway)
+			if (a_code <= 0 || m_late.stable != a_stable) return;
+			TradeNotice n;
+			n.company = -1;
+			for (std::size_t i = 0; i < m_snap.rows.size(); ++i)
+				if (m_snap.rows[i].stable == a_stable) n.company = int(i);
+			n.qty = a_qty;
+			n.result.code = CodeOf(a_code);
+			n.result.total = m_late.total;
+			n.result.fee = m_late.fee;
+			m_notices.push_back(n);
+			m_late = {};
+			m_snapSoon = true;
+			m_changed = true;
+			return;
+		}
+		if (a_code < 0) m_late = m_pending;  // gave up waiting; a late answer is still reported
 		TradeNotice n;
 		n.company = m_pending.company;
 		n.qty = a_qty;
-		n.result.code = a_code == 0 ? TradeResult::kOffline : CodeOf(a_code);
+		n.result.code = a_code <= 0 ? TradeResult::kOffline : CodeOf(a_code);
 		n.result.total = m_pending.total;
 		n.result.fee = m_pending.fee;
 		m_notices.push_back(n);
@@ -281,7 +298,7 @@ namespace Mammon
 		}
 		for (auto it = m_askedNames.begin(); it != m_askedNames.end();) it = a_nowMs - it->second > kTimeoutMs ? m_askedNames.erase(it) : std::next(it);
 		for (auto it = m_askedSeries.begin(); it != m_askedSeries.end();) it = a_nowMs - it->second > kTimeoutMs ? m_askedSeries.erase(it) : std::next(it);
-		if (m_pending.on && a_nowMs - m_pending.at > kTimeoutMs * 2) OnTrade(m_pending.stable, m_pending.qty, 0);
+		if (m_pending.on && a_nowMs - m_pending.at > kTradeTimeoutMs) OnTrade(m_pending.stable, m_pending.qty, -1);
 
 		// While an order waits, ask nothing else: the mod's market runs one call at a time, and the order should not
 		// wait behind curves and snapshots.

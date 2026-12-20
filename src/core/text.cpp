@@ -112,7 +112,7 @@ namespace Mammon
 			{ S::kErrMoney, "Nicht genug Guthaben.", "Not enough cash." },
 			{ S::kErrShares, "So viele Aktien hast du nicht.", "You do not have that many shares." },
 			{ S::kWatchOn, "%s steht auf der Merkliste.", "%s is on your watchlist." },
-			{ S::kSent, "Auftrag an die B\xC3\xB6rse gesendet: %s \xC3\x97 %s \xE2\x80\xA6", "Order sent to the exchange: %s \xC3\x97 %s \xE2\x80\xA6" },
+			{ S::kSent, "Auftrag gesendet: %s \xC3\x97 %s. Die B\xC3\xB6rse braucht bis zu einer Minute \xE2\x80\xA6", "Order sent: %s \xC3\x97 %s. The exchange takes up to a minute \xE2\x80\xA6" },
 			{ S::kErrOffline, "Die B\xC3\xB6rse antwortet gerade nicht.", "The exchange is not answering right now." },
 			{ S::kErrRejected, "Die B\xC3\xB6rse hat den Auftrag abgelehnt.", "The exchange turned the order down." },
 			{ S::kErrQty, "Diese Menge nimmt die B\xC3\xB6rse nicht an.", "The exchange does not take that quantity." },

@@ -268,6 +268,7 @@ namespace Mammon
 		case TradeResult::kPending:
 			// the other mod answers later (OnTimer -> TakeTrade)
 			Toast(Format(Tr(l, S::kSent), std::to_string(m_order.qty), co.ticker));
+			m_toastUntil = m_host.NowMs() + 120000;  // stays until the answer replaces it
 			m_order.open = false;
 			break;
 		case TradeResult::kOffline: Toast(Tr(l, S::kErrOffline), true); break;

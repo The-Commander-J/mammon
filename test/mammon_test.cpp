@@ -249,7 +249,8 @@ namespace
 	public:
 		explicit FakeBridge(FakeSsse& a_mod) : mod(a_mod) {}
 		FakeSsse&                       mod;
-		std::vector<std::function<void(SsseMarket&)>> queue;
+		std::vector<std::function<void(SsseMarket&)>> queue, held;
+		bool                            holdTrades = false;
 
 		bool AskSnapshot() override
 		{
@@ -292,7 +293,7 @@ namespace
 				}
 				++mod.serial;
 			}
-			queue.push_back([a_stable, a_qty, code](SsseMarket& m) { m.OnTrade(a_stable, a_qty, code); });
+			(holdTrades ? held : queue).push_back([a_stable, a_qty, code](SsseMarket& m) { m.OnTrade(a_stable, a_qty, code); });
 			return true;
 		}
 		void Drain(SsseMarket& a_market) override
@@ -391,6 +392,24 @@ namespace
 		m.Poll(now += 500, {});
 		CHECK(m.TakeTrade(n) && n.result.code == TradeResult::kClosed);
 		CHECK(m.Trade(1, -100).code == TradeResult::kNoShares);
+		// an answer after the app stopped waiting is still reported
+		{
+			FakeSsse    lm;
+			auto        lb = std::make_unique<FakeBridge>(lm);
+			FakeBridge* b = lb.get();
+			SsseMarket  l(std::move(lb));
+			int64_t     t = 1000;
+			l.Poll(t, {});
+			l.Poll(t += 500, {});
+			b->holdTrades = true;
+			CHECK(l.Trade(0, 1).code == TradeResult::kPending);
+			l.Poll(t += SsseMarket::kTradeTimeoutMs + 1, {});
+			TradeNotice ln;
+			CHECK(l.TakeTrade(ln) && ln.result.code == TradeResult::kOffline);
+			b->queue.insert(b->queue.end(), b->held.begin(), b->held.end());
+			l.Poll(t += 500, {});
+			CHECK(l.TakeTrade(ln) && ln.result.code == TradeResult::kOk && ln.company == 0);
+		}
 
 		// closed
 		mod.open = 0;

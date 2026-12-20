@@ -67,6 +67,7 @@ namespace Mammon
 	public:
 		static constexpr int64_t kRefreshMs = 15000;  // a new snapshot this often while the app is open
 		static constexpr int64_t kTimeoutMs = 15000;  // an answer that did not come by then is given up
+		static constexpr int64_t kTradeTimeoutMs = 120000;  // the mod's Buy / Sell can take a minute
 
 		explicit SsseMarket(std::unique_ptr<SsseBridge> a_bridge);
 
@@ -158,7 +159,7 @@ namespace Mammon
 			int         company = -1, stable = -1, qty = 0;
 			double      total = 0, fee = 0;
 			int64_t     at = 0;
-		} m_pending;
+		} m_pending, m_late;
 		std::vector<TradeNotice> m_notices;
 		int64_t                  m_now = 0;
 		bool                     m_changed = false;
