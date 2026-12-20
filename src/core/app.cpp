@@ -1,0 +1,449 @@
+#include "core/app.h"
+
+#include "core/util.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+
+namespace Mammon
+{
+	namespace
+	{
+		constexpr const char* kKeySettings = "settings";
+		constexpr const char* kKeyDemo = "demo";
+		constexpr const char* kKeyWatch = "watch";
+		constexpr int         kTimerMs = 2000;
+		constexpr int64_t     kToastMs = 6000;
+
+		std::string Format(const char* a_fmt, const std::string& a, const std::string& b = {}, const std::string& c = {})
+		{
+			// the texts use %s and %d; numbers arrive as text already
+			std::string out;
+			int         arg = 0;
+			for (const char* p = a_fmt; *p; ++p) {
+				if (p[0] == '%' && (p[1] == 's' || p[1] == 'd')) {
+					out += arg == 0 ? a : arg == 1 ? b : c;
+					++arg;
+					++p;
+				} else {
+					out += *p;
+				}
+			}
+			return out;
+		}
+	}
+
+	// ---- settings ----
+
+	std::string Settings::Save() const
+	{
+		char buf[128];
+		std::snprintf(buf, sizeof(buf), "dark=%d;lang=%d;start=%d;ticker=%d;widget=%d;range=%d", dark ? 1 : 0, language, start, ticker ? 1 : 0,
+			widget ? 1 : 0, range);
+		return buf;
+	}
+
+	void Settings::Load(const std::string& a_text)
+	{
+		for (const auto& part : Split(a_text, ';')) {
+			const auto eq = part.find('=');
+			if (eq == std::string::npos) continue;
+			const auto key = part.substr(0, eq);
+			const int  v = std::atoi(part.c_str() + eq + 1);
+			if (key == "dark") dark = v != 0;
+			else if (key == "lang") language = std::clamp(v, 0, 2);
+			else if (key == "start") start = std::clamp(v, 0, 2);
+			else if (key == "ticker") ticker = v != 0;
+			else if (key == "widget") widget = v != 0;
+			else if (key == "range") range = std::clamp(v, 0, 2);
+		}
+	}
+
+	// ---- app ----
+
+	App::App(Host& a_host, std::unique_ptr<Market> a_market) :
+		m_host(a_host),
+		m_market(a_market ? std::move(a_market) : std::make_unique<DemoMarket>())
+	{}
+
+	Lang App::L() const
+	{
+		if (m_settings.language == 1) return { false };
+		if (m_settings.language == 2) return { true };
+		return { !m_host.PreferGerman() };
+	}
+
+	void App::LoadState()
+	{
+		std::string v;
+		if (m_host.StoreGet(false, kKeySettings, v)) m_settings.Load(v);
+		m_market->Reset();
+		if (m_host.StoreGet(true, kKeyDemo, v)) m_market->Load(v);
+		m_watch.clear();
+		if (m_host.StoreGet(true, kKeyWatch, v))
+			for (const auto& t : Split(v, ','))
+				if (m_market->Find(t) >= 0) m_watch.insert(t);
+		m_tab = m_settings.start == 0 ? kTabDepot : m_settings.start == 1 ? kTabAll : kTabWatch;
+		m_loaded = true;
+	}
+
+	void App::SaveSettings()
+	{
+		const auto s = m_settings.Save();
+		m_host.StoreSet(false, kKeySettings, &s);
+	}
+
+	void App::SaveDemo()
+	{
+		const auto s = m_market->Save();
+		m_host.StoreSet(true, kKeyDemo, &s);
+		std::string w;
+		for (const auto& t : m_watch) w += (w.empty() ? "" : ",") + t;
+		m_host.StoreSet(true, kKeyWatch, &w);
+	}
+
+	void App::Refresh()
+	{
+		double h = m_host.GameHours();
+		if (h < 0) h = double(m_host.NowMs()) / 3600000.0;  // no game time yet: the real clock keeps the demo moving
+		m_market->SetTime(h);
+	}
+
+	void App::Toast(const std::string& a_text, bool a_error)
+	{
+		m_toast = a_text;
+		m_toastError = a_error;
+		m_toastUntil = m_host.NowMs() + kToastMs;
+	}
+
+	void App::UpdateWidget()
+	{
+		if (!m_settings.widget || m_market->Holdings().empty()) {
+			m_host.SetWidget("");
+			return;
+		}
+		const Lang   l = L();
+		const double value = m_market->PortfolioValue();
+		const double before = value - m_market->PortfolioDayChange();
+		const double pct = before > 0 ? (value / before - 1.0) * 100.0 : 0.0;
+		m_host.SetWidget(Format(Tr(l, S::kWidget), Credits(l, value), Pct(l, pct)));
+	}
+
+	void App::Show()
+	{
+		if (!m_shown) return;
+		Image img = Render();
+		m_host.SetImage("screen", &img);
+		m_drawnMinute = int(std::floor(m_market->Time() * 60.0));
+	}
+
+	bool App::Wide() const
+	{
+		int w = 0, h = 0;
+		m_host.CanvasSize(w, h);
+		return float(w) >= float(h) * 0.95f;
+	}
+
+	std::vector<int> App::Rows() const
+	{
+		std::vector<int> out;
+		const auto&      cs = m_market->Companies();
+		if (m_tab == kTabDepot) {
+			for (const auto& [c, h] : m_market->Holdings()) out.push_back(c);
+		} else if (m_tab == kTabWatch) {
+			for (int i = 0; i < int(cs.size()); ++i)
+				if (m_watch.count(cs[std::size_t(i)].ticker)) out.push_back(i);
+		} else if (m_tab == kTabAll) {
+			for (int i = 0; i < int(cs.size()); ++i) out.push_back(i);
+			std::sort(out.begin(), out.end(), [&](int a, int b) { return cs[std::size_t(a)].ticker < cs[std::size_t(b)].ticker; });
+		} else if (m_tab >= kTabFirstSector && m_tab < kTabOptions) {
+			for (int i = 0; i < int(cs.size()); ++i)
+				if (cs[std::size_t(i)].sector == m_tab - kTabFirstSector) out.push_back(i);
+		}
+		return out;
+	}
+
+	int App::Selected() const
+	{
+		const auto rows = Rows();
+		if (rows.empty()) return -1;
+		return rows[std::size_t(std::clamp(m_sel[std::size_t(m_tab)], 0, int(rows.size()) - 1))];
+	}
+
+	void App::SetTab(int a_tab)
+	{
+		a_tab = ((a_tab % kTabCount) + kTabCount) % kTabCount;
+		if (a_tab == kTabOptions && m_tab != kTabOptions) m_prevTab = m_tab;
+		m_tab = a_tab;
+		m_detail = false;
+		const int n = int(Rows().size());
+		auto&     sel = m_sel[std::size_t(m_tab)];
+		sel = std::clamp(sel, 0, std::max(0, n - 1));
+	}
+
+	void App::Move(int a_delta)
+	{
+		const int n = int(Rows().size());
+		if (n == 0) return;
+		auto& sel = m_sel[std::size_t(m_tab)];
+		auto& top = m_top[std::size_t(m_tab)];
+		sel = std::clamp(sel + a_delta, 0, n - 1);
+		if (sel < top) top = sel;
+		if (sel >= top + m_rowsVisible) top = sel - m_rowsVisible + 1;
+		top = std::clamp(top, 0, std::max(0, n - m_rowsVisible));
+	}
+
+	int App::OrderMax() const
+	{
+		if (m_order.side == 0) return std::max(1, m_market->MaxBuy(m_order.company));
+		return std::max(1, m_market->Owned(m_order.company));
+	}
+
+	void App::OpenOrder(int a_company, int a_side)
+	{
+		if (a_company < 0) return;
+		m_order = Order{};
+		m_order.open = true;
+		m_order.company = a_company;
+		m_order.side = a_side;
+		if (a_side == 1 && m_market->Owned(a_company) == 0) m_order.side = 0;
+		m_order.qty = m_order.side == 1 ? m_market->Owned(a_company) : 1;
+		m_order.row = 1;
+		m_order.action = 1;
+	}
+
+	void App::ToggleWatch(int a_company)
+	{
+		if (a_company < 0) return;
+		const auto& t = m_market->Companies()[std::size_t(a_company)].ticker;
+		const auto& n = m_market->Companies()[std::size_t(a_company)].name;
+		if (m_watch.erase(t)) {
+			Toast(Format(Tr(L(), S::kWatchOff), n));
+		} else {
+			m_watch.insert(t);
+			Toast(Format(Tr(L(), S::kWatchOn), n));
+		}
+		SaveDemo();
+		// the watchlist tab lost its row: keep the cursor inside
+		SetTab(m_tab);
+	}
+
+	void App::ExecuteOrder()
+	{
+		const Lang l = L();
+		if (m_order.side == 2) {
+			ToggleWatch(m_order.company);
+			m_order.open = false;
+			return;
+		}
+		const auto& co = m_market->Companies()[std::size_t(m_order.company)];
+		const auto  r = m_market->Trade(m_order.company, m_order.side == 0 ? m_order.qty : -m_order.qty);
+		switch (r.code) {
+		case TradeResult::kOk:
+			Toast(Format(Tr(l, m_order.side == 0 ? S::kBought : S::kSold), std::to_string(m_order.qty), co.ticker, Credits(l, r.total)));
+			m_host.Sound("ok");
+			m_order.open = false;
+			SaveDemo();
+			UpdateWidget();
+			SetTab(m_tab);
+			break;
+		case TradeResult::kClosed: Toast(Tr(l, S::kErrClosed), true); break;
+		case TradeResult::kNoMoney: Toast(Tr(l, S::kErrMoney), true); break;
+		case TradeResult::kNoShares: Toast(Tr(l, S::kErrShares), true); break;
+		default: break;
+		}
+	}
+
+	bool App::KeyOrder(int a_key)
+	{
+		auto& o = m_order;
+		const bool open = m_market->IsOpen();
+		switch (a_key) {
+		case kBack: o.open = false; return true;
+		case kUp:
+			o.row = std::max(0, o.row - 1);
+			if (o.side == 2 && o.row > 0 && o.row < 3) o.row = 0;
+			return true;
+		case kDown:
+			o.row = std::min(3, o.row + 1);
+			if (o.side == 2 && o.row > 0 && o.row < 3) o.row = 3;
+			return true;
+		case kLeft:
+		case kRight:
+			{
+				const int d = a_key == kLeft ? -1 : 1;
+				if (o.row == 0) {
+					o.side = std::clamp(o.side + d, 0, 2);
+					if (o.side == 1 && m_market->Owned(o.company) == 0) o.side = d > 0 ? 2 : 0;
+					o.qty = std::clamp(o.qty, 1, OrderMax());
+				} else if (o.row == 1) {
+					o.qty = std::clamp(o.qty + d, 1, OrderMax());
+				} else if (o.row == 2) {
+					o.quick = std::clamp(o.quick + d, 0, 3);
+				} else {
+					o.action = std::clamp(o.action + d, 0, 1);
+				}
+				return true;
+			}
+		case kEnter:
+			if (o.row == 0 || o.row == 1) {
+				o.row = 3;
+				o.action = 1;
+			} else if (o.row == 2) {
+				static constexpr int kAdd[] = { 1, 10, 100 };
+				o.qty = o.quick == 3 ? OrderMax() : std::clamp(o.qty + kAdd[o.quick], 1, OrderMax());
+			} else if (o.action == 0) {
+				o.open = false;
+			} else if (o.side == 2 || open) {
+				ExecuteOrder();
+			} else {
+				Toast(Tr(L(), S::kErrClosed), true);
+			}
+			return true;
+		default: return false;
+		}
+	}
+
+	bool App::KeyOptions(int a_key)
+	{
+		constexpr int kRows = 7;  // theme, language, start, chart, ticker, widget, reset
+		switch (a_key) {
+		case kUp: m_optRow = std::max(0, m_optRow - 1); return true;
+		case kDown: m_optRow = std::min(kRows - 1, m_optRow + 1); return true;
+		case kBack: SetTab(m_prevTab); return true;
+		case kLeft:
+		case kRight:
+			{
+				const int d = a_key == kLeft ? -1 : 1;
+				auto&     s = m_settings;
+				switch (m_optRow) {
+				case 0: s.dark = d > 0; break;
+				case 1: s.language = std::clamp(s.language + d, 0, 2); break;
+				case 2: s.start = std::clamp(s.start + d, 0, 2); break;
+				case 3: s.range = std::clamp(s.range + d, 0, 2); break;
+				case 4: s.ticker = d < 0; break;
+				case 5: s.widget = d < 0; break;
+				default:
+					// Left / Right on the last row leave the options like on every other tab
+					SetTab(m_tab + d);
+					return true;
+				}
+				SaveSettings();
+				UpdateWidget();
+				return true;
+			}
+		case kEnter:
+			if (m_optRow == 6) {
+				const Lang l = L();
+				m_host.Dialog("reset", Tr(l, S::kResetTitle), Tr(l, S::kResetText), Tr(l, S::kResetYes), Tr(l, S::kResetNo));
+			}
+			return true;
+		default: return false;
+		}
+	}
+
+	bool App::KeyBoard(int a_key)
+	{
+		const bool wide = Wide();
+		switch (a_key) {
+		case kUp: Move(-1); return true;
+		case kDown: Move(1); return true;
+		case kLeft:
+		case kRight:
+			if (m_detail) {
+				m_detailRange = std::clamp(m_detailRange + (a_key == kLeft ? -1 : 1), 0, 2);
+				return true;
+			}
+			SetTab(m_tab + (a_key == kLeft ? -1 : 1));
+			return true;
+		case kEnter:
+			{
+				const int c = Selected();
+				if (c < 0) return true;
+				if (!wide && !m_detail) {
+					m_detail = true;
+					m_detailRange = m_settings.range;
+					return true;
+				}
+				if (!m_market->IsOpen()) {
+					ToggleWatch(c);
+					return true;
+				}
+				OpenOrder(c, m_tab == kTabDepot ? 1 : 0);
+				return true;
+			}
+		case kBack:
+			if (m_detail) {
+				m_detail = false;
+				return true;
+			}
+			return false;
+		default: return false;
+		}
+	}
+
+	int App::OnEvent(const Event& a_ev)
+	{
+		switch (a_ev.type) {
+		case kOpen:
+			if (!m_loaded) LoadState();
+			m_shown = true;
+			Refresh();
+			if (a_ev.target == "settings") SetTab(kTabOptions);
+			m_host.SetPage("{ \"id\": \"mammon\", \"canvas\": \"mem:screen\", \"blocks\": [] }");
+			m_host.SetTimer("tick", kTimerMs);
+			UpdateWidget();
+			Show();
+			return 0;
+		case kClose:
+			m_shown = false;
+			m_host.SetTimer("tick", 0);
+			return 0;
+		case kPhone:
+			if (a_ev.value == 1 && !m_loaded) LoadState();
+			return 0;
+		case kLanguage:
+			UpdateWidget();
+			Show();
+			return 0;
+		case kTimer:
+			{
+				Refresh();
+				const int  minute = int(std::floor(m_market->Time() * 60.0));
+				const bool toastEnded = !m_toast.empty() && m_host.NowMs() >= m_toastUntil;
+				if (toastEnded) m_toast.clear();
+				// the clock in the header shows minutes; redraw only when it changes (or a message ends)
+				if (minute != m_drawnMinute || toastEnded) {
+					if (minute / 60 != m_drawnMinute / 60) UpdateWidget();
+					Show();
+				}
+				return 0;
+			}
+		case kDialog:
+			if (a_ev.target == "reset" && a_ev.value == 0) {
+				m_market->Reset();
+				SaveDemo();
+				UpdateWidget();
+				SetTab(m_tab);
+				Show();
+			}
+			return 0;
+		case kKey:
+			{
+				if (!m_loaded) LoadState();
+				bool used = false;
+				if (m_order.open) used = KeyOrder(a_ev.key);
+				else if (m_tab == kTabOptions) used = KeyOptions(a_ev.key);
+				else used = KeyBoard(a_ev.key);
+				if (used) {
+					Refresh();
+					Show();
+				}
+				return used ? 1 : 0;
+			}
+		default: return 0;
+		}
+	}
+}

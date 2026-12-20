@@ -1,0 +1,184 @@
+#include "core/text.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace Mammon
+{
+	namespace
+	{
+		struct Pair
+		{
+			S           id;
+			const char* de;
+			const char* en;
+		};
+
+		// clang-format off
+		constexpr Pair kWords[] = {
+			{ S::kBrokerage, "BROKERAGE \xC2\xB7 B\xC3\x96RSE", "BROKERAGE \xC2\xB7 EXCHANGE" },
+			{ S::kOpen, "B\xC3\x96RSE OFFEN", "MARKET OPEN" },
+			{ S::kClosed, "GESCHLOSSEN", "CLOSED" },
+			{ S::kDemo, "DEMO", "DEMO" },
+			{ S::kTabDepot, "Depot", "Portfolio" },
+			{ S::kTabWatch, "Merkliste", "Watchlist" },
+			{ S::kTabAll, "Alle", "All" },
+			{ S::kTabOptions, "Optionen", "Options" },
+			{ S::kSecurity, "WERTPAPIER", "SECURITY" },
+			{ S::kPriceDay, "KURS \xC2\xB7 TAG", "PRICE \xC2\xB7 DAY" },
+			{ S::kCloseDay, "SCHLUSS \xC2\xB7 TAG", "CLOSE \xC2\xB7 DAY" },
+			{ S::kInDepot, "IM DEPOT", "HELD" },
+			{ S::kAvgCost, "EINSTAND", "AVG. COST" },
+			{ S::kProfit, "GEWINN", "PROFIT" },
+			{ S::kHighLow, "HOCH / TIEF", "HIGH / LOW" },
+			{ S::kShares, "St\xC3\xBC" "ck", "shares" },
+			{ S::kPieces, "Stk", "sh" },
+			{ S::kBuy, "KAUFEN", "BUY" },
+			{ S::kSell, "VERKAUFEN", "SELL" },
+			{ S::kWatch, "\xE2\x98\x85 MERKEN", "\xE2\x98\x85 WATCH" },
+			{ S::kUnwatch, "ENTFERNEN", "UNWATCH" },
+			{ S::kTrade, "Handeln", "Trade" },
+			{ S::kRangeDay, "TAG", "DAY" },
+			{ S::kRangeWeek, "WOCHE", "WEEK" },
+			{ S::kRangeMonth, "MONAT", "MONTH" },
+			{ S::kOrder, "ORDER", "ORDER" },
+			{ S::kOrderBuy, "ORDER \xC2\xB7 KAUF", "ORDER \xC2\xB7 BUY" },
+			{ S::kOrderSell, "ORDER \xC2\xB7 VERKAUF", "ORDER \xC2\xB7 SELL" },
+			{ S::kQuantity, "St\xC3\xBC" "ck", "shares" },
+			{ S::kValue, "Kurswert", "Value" },
+			{ S::kFee, "Courtage 2 %", "Brokerage fee 2%" },
+			{ S::kTotal, "Gesamt", "Total" },
+			{ S::kAfter, "Danach verf\xC3\xBC" "gbar", "Available after" },
+			{ S::kCancel, "ABBRECHEN", "CANCEL" },
+			{ S::kConfirmBuy, "KAUF BEST\xC3\x84TIGEN", "CONFIRM BUY" },
+			{ S::kConfirmSell, "VERKAUF BEST\xC3\x84TIGEN", "CONFIRM SALE" },
+			{ S::kMax, "Max", "Max" },
+			{ S::kDisclaimer, "GalBank haftet nicht f\xC3\xBCr Kursverluste. Alle Transaktionen in Credits (Cr).", "GalBank is not liable for losses. All transactions in credits (Cr)." },
+			{ S::kDemoNote, "Demo-Markt mit Spielgeld: keine echten Credits.", "Demo market with play money: no real credits." },
+			{ S::kDepotValue, "DEPOTWERT", "PORTFOLIO" },
+			{ S::kToday, "HEUTE", "TODAY" },
+			{ S::kOverall, "GESAMT", "OVERALL" },
+			{ S::kCash, "Guthaben", "Cash" },
+			{ S::kColStock, "WERTPAPIER", "SECURITY" },
+			{ S::kColQty, "ST\xC3\x9C" "CK", "QTY" },
+			{ S::kColPrice, "KURS", "PRICE" },
+			{ S::kColValue, "WERT", "VALUE" },
+			{ S::kColProfit, "GEWINN", "PROFIT" },
+			{ S::kEmptyDepot, "Noch keine Aktien im Depot. W\xC3\xA4hle unter \xE2\x80\x9E" "Alle\xE2\x80\x9C eine Firma und dr\xC3\xBC" "cke Enter.", "No shares yet. Pick a company under \xE2\x80\x9C" "All\xE2\x80\x9D and press Enter." },
+			{ S::kEmptyWatch, "Die Merkliste ist leer. W\xC3\xA4hle eine Firma, Enter, dann \xE2\x98\x85 Merken.", "Your watchlist is empty. Pick a company, press Enter, then \xE2\x98\x85 Watch." },
+			{ S::kClosedHint, "Schlusskurs von heute. Der Handel \xC3\xB6" "ffnet wieder um 09:00 UT, in %s.", "Today's closing price. Trading opens again at 09:00 UT, in %s." },
+			{ S::kOpensIn, "%d Std %02d Min", "%dh %02dm" },
+			{ S::kNews, "GAL BANK NEWS", "GAL BANK NEWS" },
+			{ S::kOptTheme, "Darstellung", "Appearance" },
+			{ S::kOptThemeSub, "Standard ist hell wie der GalBank-Kiosk", "Standard is light like the GalBank kiosk" },
+			{ S::kThemeStandard, "STANDARD", "STANDARD" },
+			{ S::kThemeDark, "DARK MODE", "DARK MODE" },
+			{ S::kOptLang, "Sprache", "Language" },
+			{ S::kOptLangSub, "Automatisch folgt dem Handy", "Automatic follows the phone" },
+			{ S::kLangAuto, "AUTO", "AUTO" },
+			{ S::kOptStart, "Startseite", "Start page" },
+			{ S::kOptStartSub, "Was die App beim \xC3\x96" "ffnen zeigt", "What the app shows when opened" },
+			{ S::kOptTicker, "News-Ticker", "News ticker" },
+			{ S::kOptTickerSub, "Laufband unten", "The line at the bottom" },
+			{ S::kOptWidget, "Auf dem Handy-Startbildschirm", "On the phone's home screen" },
+			{ S::kOptWidgetSub, "Depotwert und Tages\xC3\xA4nderung", "Portfolio value and today's change" },
+			{ S::kOptChart, "Diagramm", "Chart" },
+			{ S::kOptChartSub, "Zeitraum der Kurskurve", "Time span of the price chart" },
+			{ S::kOptReset, "Demo-Depot zur\xC3\xBC" "cksetzen", "Reset demo portfolio" },
+			{ S::kOptResetSub, "Wieder 50.000 Cr Spielgeld, keine Aktien", "Back to 50,000 Cr play money, no shares" },
+			{ S::kOn, "AN", "ON" },
+			{ S::kOff, "AUS", "OFF" },
+			{ S::kResetTitle, "Demo-Depot zur\xC3\xBC" "cksetzen?", "Reset demo portfolio?" },
+			{ S::kResetText, "Alle Aktien werden entfernt und das Guthaben steht wieder auf 50.000 Cr Spielgeld.", "All shares are removed and the cash goes back to 50,000 Cr play money." },
+			{ S::kResetYes, "Zur\xC3\xBC" "cksetzen", "Reset" },
+			{ S::kResetNo, "Abbrechen", "Cancel" },
+			{ S::kKeySelect, "W\xC3\xA4hlen", "Select" },
+			{ S::kKeyTab, "Reiter", "Tab" },
+			{ S::kKeySector, "Sektor", "Sector" },
+			{ S::kKeyTrade, "Handeln", "Trade" },
+			{ S::kKeySell, "Verkaufen", "Sell" },
+			{ S::kKeyWatch, "Merken", "Watch" },
+			{ S::kKeyAmount, "Menge", "Amount" },
+			{ S::kKeyRow, "Zeile", "Row" },
+			{ S::kKeyConfirm, "Best\xC3\xA4tigen", "Confirm" },
+			{ S::kKeyChange, "\xC3\x84ndern", "Change" },
+			{ S::kKeyDone, "Fertig", "Done" },
+			{ S::kKeyBack, "Zur\xC3\xBC" "ck", "Back" },
+			{ S::kKeyRange, "Zeitraum", "Range" },
+			{ S::kKeyOpen, "\xC3\x96" "ffnen", "Open" },
+			{ S::kBought, "Gekauft: %d \xC3\x97 %s f\xC3\xBCr %s", "Bought %d \xC3\x97 %s for %s" },
+			{ S::kSold, "Verkauft: %d \xC3\x97 %s f\xC3\xBCr %s", "Sold %d \xC3\x97 %s for %s" },
+			{ S::kErrClosed, "Die B\xC3\xB6rse ist geschlossen.", "The market is closed." },
+			{ S::kErrMoney, "Nicht genug Guthaben.", "Not enough cash." },
+			{ S::kErrShares, "So viele Aktien hast du nicht.", "You do not have that many shares." },
+			{ S::kWatchOn, "%s steht auf der Merkliste.", "%s is on your watchlist." },
+			{ S::kWatchOff, "%s ist nicht mehr auf der Merkliste.", "%s left your watchlist." },
+			{ S::kUp, "%s legt %s zu", "%s up %s" },
+			{ S::kDown, "%s gibt %s nach", "%s down %s" },
+			{ S::kWidget, "Depot %s \xC2\xB7 %s", "Portfolio %s \xC2\xB7 %s" },
+			{ S::kAppName, "B\xC3\xB6rse", "Stocks" },
+		};
+		// clang-format on
+
+		constexpr const char* kSectorsDe[] = { "Luft- & Raumfahrt", "Waffen", "Finanzen", "Technik", "Rohstoffe", "Nahrung", "Medizin", "Transport" };
+		constexpr const char* kSectorsEn[] = { "Aerospace", "Weapons", "Finance", "Tech", "Resources", "Food", "Medicine", "Transport" };
+	}
+
+	const char* Tr(Lang a_lang, S a_id)
+	{
+		for (const auto& w : kWords)
+			if (w.id == a_id) return a_lang.en ? w.en : w.de;
+		return "?";
+	}
+
+	const char* SectorName(Lang a_lang, int a_sector)
+	{
+		if (a_sector < 0 || a_sector >= 8) return "?";
+		return a_lang.en ? kSectorsEn[a_sector] : kSectorsDe[a_sector];
+	}
+
+	std::string Num(Lang a_lang, double a_value, int a_decimals)
+	{
+		const bool   neg = a_value < 0;
+		const double scale = std::pow(10.0, a_decimals);
+		const auto   whole = static_cast<long long>(std::llround(std::fabs(a_value) * scale));
+		long long    ip = whole / static_cast<long long>(scale);
+		const long long fp = whole % static_cast<long long>(scale);
+		std::string  digits = std::to_string(ip), grouped;
+		for (std::size_t i = 0; i < digits.size(); ++i) {
+			if (i > 0 && (digits.size() - i) % 3 == 0) grouped += a_lang.en ? ',' : '.';
+			grouped += digits[i];
+		}
+		if (a_decimals > 0) {
+			char buf[32];
+			std::snprintf(buf, sizeof(buf), "%0*lld", a_decimals, fp);
+			grouped += a_lang.en ? '.' : ',';
+			grouped += buf;
+		}
+		return (neg && whole != 0 ? "\xE2\x88\x92" : "") + grouped;
+	}
+
+	std::string Credits(Lang a_lang, double a_value) { return Num(a_lang, a_value) + " Cr"; }
+
+	std::string Pct(Lang a_lang, double a_value, bool a_sign)
+	{
+		std::string s = Num(a_lang, a_value, 1);
+		const bool  zero = std::llround(std::fabs(a_value) * 10.0) == 0;
+		if (a_sign && a_value > 0 && !zero) s = "+" + s;
+		return s + (a_lang.en ? "%" : " %");
+	}
+
+	std::string Signed(Lang a_lang, double a_value)
+	{
+		std::string s = Num(a_lang, a_value);
+		if (std::llround(a_value) > 0) s = "+" + s;
+		return s;
+	}
+
+	std::string Clock(int a_hour, int a_minute)
+	{
+		char buf[16];
+		std::snprintf(buf, sizeof(buf), "%02d:%02d", a_hour, a_minute);
+		return buf;
+	}
+}

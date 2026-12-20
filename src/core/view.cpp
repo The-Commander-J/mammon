@@ -1,0 +1,825 @@
+// Drawing of the app's screens in the GalBank look: a green band with the wordmark and diagonal stripes, a cyan
+// edge below it, tabs, then the board (list + detail), the portfolio or the options. Light ("Standard", like the
+// kiosk) and dark ("Dark Mode", like the ATM signs). All sizes come from the 636 x 566 design, scaled to the canvas.
+
+#include "core/app.h"
+#include "core/logo_data.h"
+#include "core/util.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace Mammon
+{
+	struct Theme
+	{
+		bool dark = false;
+		Rgb  bgTop, bgBottom, ink, dim, faint;
+		Rgb  headA, headB, headInk, headDim;
+		Rgb  cyan;
+		Rgb  navBg, navInk, navOnBg, navOnInk, navLine;
+		Rgb  panel, rowBg, rowEdge, selBg, selInk, selDim, selEdge, focus;
+		Rgb  accent, accentDark, up, down, upSel, downSel;
+		Rgb  btnBg, btnInk, btnLine, btnOnBg, btnOnInk;
+		Rgb  signBg, signEdge, signInk, signTag;
+		Rgb  line, shade;
+		float shadeA = 0.65f, panelA = 1.0f, rowA = 1.0f;
+	};
+
+	namespace
+	{
+		const Theme& LightTheme()
+		{
+			static const Theme t = [] {
+				Theme x;
+				x.dark = false;
+				x.bgTop = Hex(0xE6EAE8), x.bgBottom = Hex(0xE6EAE8), x.ink = Hex(0x1C2620), x.dim = Hex(0x6B766F), x.faint = Hex(0x8A948E);
+				x.headA = Hex(0x0B8A2C), x.headB = Hex(0x16B544), x.headInk = Hex(0xFFFFFF), x.headDim = Hex(0xD9F7DF);
+				x.cyan = Hex(0x3FD6E6);
+				x.navBg = Hex(0xF4F6F5), x.navInk = Hex(0x5C6862), x.navOnBg = Hex(0x0B8A2C), x.navOnInk = Hex(0xFFFFFF), x.navLine = Hex(0x0B8A2C);
+				x.panel = Hex(0xFBFCFB), x.rowBg = Hex(0xFBFCFB), x.rowEdge = Hex(0xC5CCC8);
+				x.selBg = Hex(0x0E6B27), x.selInk = Hex(0xFFFFFF), x.selDim = Hex(0xBFE8C8), x.selEdge = Hex(0x3FD6E6), x.focus = Hex(0x16B544);
+				x.accent = Hex(0x16B544), x.accentDark = Hex(0x0B8A2C), x.up = Hex(0x118A35), x.down = Hex(0xC8321E);
+				x.upSel = Hex(0x8FF0A8), x.downSel = Hex(0xFFAB98);
+				x.btnBg = Hex(0xEEF1EF), x.btnInk = Hex(0x0E6B27), x.btnLine = Hex(0xC5CCC8), x.btnOnBg = Hex(0x16B544), x.btnOnInk = Hex(0xFFFFFF);
+				x.signBg = Hex(0x2C5A22), x.signEdge = Hex(0x6FD07E), x.signInk = Hex(0xE9F5EA), x.signTag = Hex(0x163B10);
+				x.line = Hex(0xC5CCC8), x.shade = Hex(0x0A2A12);
+				x.shadeA = 0.66f;
+				return x;
+			}();
+			return t;
+		}
+
+		const Theme& DarkTheme()
+		{
+			static const Theme t = [] {
+				Theme x;
+				x.dark = true;
+				x.bgTop = Hex(0x14321A), x.bgBottom = Hex(0x0A160D), x.ink = Hex(0xE6F2E8), x.dim = Hex(0x86A08C), x.faint = Hex(0x5F7764);
+				x.headA = Hex(0x0A5A20), x.headB = Hex(0x0F8A31), x.headInk = Hex(0xFFFFFF), x.headDim = Hex(0xC9F2D1);
+				x.cyan = Hex(0x3FD6E6);
+				x.navBg = Hex(0x0C1A10), x.navInk = Hex(0x86A08C), x.navOnBg = Hex(0x2C5A22), x.navOnInk = Hex(0xFFFFFF), x.navLine = Hex(0x24432A);
+				x.panel = Hex(0xFFFFFF), x.rowBg = Hex(0xFFFFFF), x.rowEdge = Hex(0x24432A);
+				x.panelA = 0.035f, x.rowA = 0.035f;
+				x.selBg = Hex(0x2C5A22), x.selInk = Hex(0xFFFFFF), x.selDim = Hex(0xB2CDB8), x.selEdge = Hex(0x3FD6E6), x.focus = Hex(0x6FD07E);
+				x.accent = Hex(0x16B544), x.accentDark = Hex(0x0F8A31), x.up = Hex(0x7CF097), x.down = Hex(0xFF8A70);
+				x.upSel = Hex(0x8FF0A8), x.downSel = Hex(0xFFAB98);
+				x.btnBg = Hex(0x0F1F13), x.btnInk = Hex(0xC7D6CA), x.btnLine = Hex(0x35583B), x.btnOnBg = Hex(0x16B544), x.btnOnInk = Hex(0xFFFFFF);
+				x.signBg = Hex(0x2C5A22), x.signEdge = Hex(0x6FD07E), x.signInk = Hex(0xE6F2E8), x.signTag = Hex(0x163B10);
+				x.line = Hex(0x24432A), x.shade = Hex(0x030A05);
+				x.shadeA = 0.8f;
+				return x;
+			}();
+			return t;
+		}
+
+		const std::vector<uint8_t>& LogoMask()
+		{
+			static const std::vector<uint8_t> mask = [] {
+				std::vector<uint8_t> m;
+				m.reserve(std::size_t(kLogoW) * std::size_t(kLogoH));
+				for (std::size_t i = 0; i + 1 < sizeof(kLogoRuns); i += 2) m.insert(m.end(), kLogoRuns[i + 1], kLogoRuns[i]);
+				m.resize(std::size_t(kLogoW) * std::size_t(kLogoH), 0);
+				return m;
+			}();
+			return mask;
+		}
+
+		// a five-pointed star
+		void Star(Canvas& c, float cx, float cy, float r, Rgb col)
+		{
+			float px[10], py[10];
+			for (int i = 0; i < 10; ++i) {
+				const float a = -1.5707963f + float(i) * 3.14159265f / 5.0f;
+				const float rr = i % 2 == 0 ? r : r * 0.45f;
+				px[i] = cx + std::cos(a) * rr, py[i] = cy + std::sin(a) * rr;
+			}
+			for (int i = 0; i < 10; ++i) c.FillTriangle(cx, cy, px[i], py[i], px[(i + 1) % 10], py[(i + 1) % 10], col);
+		}
+
+		void Triangle(Canvas& c, float cx, float cy, float s, bool up, Rgb col)
+		{
+			if (up) c.FillTriangle(cx - s, cy + s * 0.7f, cx + s, cy + s * 0.7f, cx, cy - s * 0.8f, col);
+			else c.FillTriangle(cx - s, cy - s * 0.7f, cx + s, cy - s * 0.7f, cx, cy + s * 0.8f, col);
+		}
+
+		void Upper(std::string& s)
+		{
+			for (auto& ch : s)
+				if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
+		}
+
+		// a polyline of prices into the box
+		// a_slots: how many points the full width holds (0: as many as there are)
+		std::vector<std::pair<float, float>> Points(const std::vector<double>& v, float x, float y, float w, float h, double lo, double hi, std::size_t a_slots = 0)
+		{
+			std::vector<std::pair<float, float>> pts;
+			if (v.empty()) return pts;
+			const double      span = hi - lo > 1e-9 ? hi - lo : 1.0;
+			const std::size_t slots = std::max(a_slots, v.size());
+			for (std::size_t i = 0; i < v.size(); ++i) {
+				const float fx = slots > 1 ? x + w * float(i) / float(slots - 1) : x + w / 2;
+				const float fy = y + h * float(1.0 - (v[i] - lo) / span);
+				pts.emplace_back(fx, fy);
+			}
+			return pts;
+		}
+
+		void Polyline(Canvas& c, const std::vector<std::pair<float, float>>& pts, float wdt, Rgb col)
+		{
+			for (std::size_t i = 1; i < pts.size(); ++i) c.Line(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second, wdt, col);
+		}
+	}
+
+	struct App::Layout
+	{
+		int   W = 0, H = 0;
+		float k = 1.0f;
+		bool  wide = true;
+		int   pad = 24;
+		int   headH = 0, trimH = 0, navY = 0, navH = 0, contentY = 0, contentBottom = 0;
+		int   tickerY = 0, tickerH = 0, promptTop = 0, promptH = 0;
+		int   S(float v) const { return int(std::lround(v * k)); }
+		float F(float v) const { return v * k; }
+	};
+
+	Image App::Render()
+	{
+		int W = 636, H = 566;
+		m_host.CanvasSize(W, H);
+		W = std::max(16, W), H = std::max(16, H);
+		const Theme& t = m_settings.dark ? DarkTheme() : LightTheme();
+
+		Layout g;
+		g.W = W, g.H = H;
+		g.wide = Wide();
+		g.k = std::max(0.3f, std::min(float(W) / 636.0f, float(H) / 566.0f));
+		if (!g.wide) g.k = std::max(0.3f, float(W) / 636.0f * 1.25f);
+		g.pad = g.S(24);
+		g.headH = g.S(64);
+		g.trimH = std::max(2, g.S(3));
+		g.navY = g.headH + g.trimH;
+		g.navH = g.S(30);
+		g.contentY = g.navY + g.navH + g.S(10);
+		// the phone's key help: 8 % of its screen high, 1.5 % above the bottom (as in StarPhone Pro Max)
+		const float full = float(H) / 0.9235f;
+		g.promptH = int(full * 0.08f);
+		g.promptTop = H - g.promptH - int(full * 0.015f);
+		g.tickerH = g.S(22);
+		g.tickerY = g.promptTop - g.tickerH - g.S(8);
+		const bool tickerOn = m_tab != kTabOptions && (m_settings.ticker || (!m_toast.empty() && m_host.NowMs() < m_toastUntil));
+		g.contentBottom = (tickerOn ? g.tickerY : g.promptTop) - g.S(8);
+
+		Canvas c(W, H);
+		c.VGradient(0, 0, W, H, t.bgTop, t.bgBottom);
+		DrawHeader(c, t, g);
+		DrawTabs(c, t, g);
+
+		const int cx = g.pad, cw = W - 2 * g.pad, cy = g.contentY, ch = g.contentBottom - g.contentY;
+		if (m_tab == kTabOptions) {
+			DrawOptions(c, t, g, cx, cy, cw, ch);
+		} else if (m_tab == kTabDepot && g.wide) {
+			DrawDepot(c, t, g, cx, cy, cw, ch);
+		} else if (m_detail && !g.wide) {
+			DrawDetail(c, t, g, cx, cy, cw, ch);
+		} else if (g.wide) {
+			const int gap = g.S(12);
+			const int lw = int(float(cw - gap) * 0.455f);
+			DrawList(c, t, g, cx, cy, lw, ch);
+			DrawDetail(c, t, g, cx + lw + gap, cy, cw - lw - gap, ch);
+		} else if (m_tab == kTabDepot) {
+			DrawDepot(c, t, g, cx, cy, cw, ch);
+		} else {
+			DrawList(c, t, g, cx, cy, cw, ch);
+		}
+		if (tickerOn) DrawTicker(c, t, g);
+		DrawPrompts(c, t, g);
+		if (m_order.open) DrawOrder(c, t, g);
+		return c.Take();
+	}
+
+	void App::DrawHeader(Canvas& c, const Theme& t, const Layout& g)
+	{
+		const Lang l = L();
+		c.HGradient(0, 0, g.W, g.headH, t.headA, t.headB);
+		// diagonal stripes at the right, like the kiosk's roof
+		const float sw = g.F(18), step = g.F(64);
+		for (float x = float(g.W) - g.F(230); x < float(g.W) + g.F(60); x += step)
+			c.FillQuad(x + g.F(28), 0, x + g.F(28) + sw, 0, x + sw - g.F(10), float(g.headH), x - g.F(10), float(g.headH), Hex(0xFFFFFF), 0.13f);
+		c.Fill(0, g.headH, g.W, g.trimH, t.cyan);
+		c.Fill(0, g.headH + g.trimH, g.W, std::max(1, g.S(2)), t.cyan, 0.25f);
+
+		// the wordmark
+		const int lh = g.S(26), lw = int(float(lh) * float(kLogoW) / float(kLogoH));
+		c.Mask(LogoMask().data(), kLogoW, kLogoH, g.pad, g.S(11), lw, lh, t.headInk);
+		c.Spaced(g.pad, g.S(43), Tr(l, S::kBrokerage), g.F(9), g.F(3), t.headDim);
+
+		// the status pill and the cash
+		const bool open = m_market->IsOpen();
+		std::string status = std::string(open ? Tr(l, S::kOpen) : Tr(l, S::kClosed)) + " \xC2\xB7 " + Clock(m_market->HourOfDay(), m_market->MinuteOfHour()) + " UT";
+		if (m_market->Demo()) status = std::string(Tr(l, S::kDemo)) + " \xC2\xB7 " + status;
+		const float fs = g.F(9), gap = g.F(1.5f);
+		const int   tw = c.SpacedWidth(status, fs, gap);
+		const int   ph = g.S(17), pw = tw + g.S(26), px = g.W - g.pad - pw, py = g.S(8);
+		c.Fill(px, py, pw, ph, Hex(0x0A2E12));
+		c.Frame(px, py, pw, ph, 1, Hex(0x8BE39C));
+		c.FillCircle(px + g.S(9), py + ph / 2, g.F(3.5f), open ? Hex(0x8FF0A8) : Hex(0xF3C63E));
+		c.Spaced(px + g.S(17), py + (ph - int(fs * 1.2f)) / 2 + 1, status, fs, gap, Hex(0xE9F5EA));
+		c.TextRight(g.W - g.pad, g.S(31), Credits(l, m_market->Cash()), g.F(19), t.headInk);
+	}
+
+	void App::DrawTabs(Canvas& c, const Theme& t, const Layout& g)
+	{
+		const Lang l = L();
+		c.Fill(0, g.navY, g.W, g.navH, t.navBg, t.dark ? 0.6f : 1.0f);
+		c.Fill(0, g.navY + g.navH - std::max(1, g.S(2)), g.W, std::max(1, g.S(2)), t.navLine);
+
+		std::vector<std::string> names;
+		for (int i = 0; i < kTabCount; ++i) {
+			std::string n = i == kTabDepot ? Tr(l, S::kTabDepot)
+			              : i == kTabWatch ? Tr(l, S::kTabWatch)
+			              : i == kTabAll   ? Tr(l, S::kTabAll)
+			              : i == kTabOptions ? Tr(l, S::kTabOptions)
+			                                 : SectorName(l, i - kTabFirstSector);
+			Upper(n);
+			names.push_back(n);
+		}
+		const float fs = g.F(11), sp = g.F(1.5f);
+		const int   padX = g.S(12);
+		std::vector<int> widths;
+		for (const auto& n : names) widths.push_back(c.SpacedWidth(n, fs, sp) + 2 * padX);
+		// a window of tabs around the selected one that fits; arrows show there is more
+		const int avail = g.W - 2 * g.pad - g.S(36);
+		int       first = m_tab, last = m_tab, used = widths[std::size_t(m_tab)];
+		while (true) {
+			bool grew = false;
+			if (first > 0 && used + widths[std::size_t(first - 1)] <= avail) {
+				used += widths[std::size_t(--first)];
+				grew = true;
+			}
+			if (last + 1 < kTabCount && used + widths[std::size_t(last + 1)] <= avail) {
+				used += widths[std::size_t(++last)];
+				grew = true;
+			}
+			if (!grew) break;
+		}
+		int x = g.pad;
+		const int ty = g.navY + (g.navH - int(fs * 1.2f)) / 2;
+		if (first > 0) c.Text(x, ty - g.S(2), "\xE2\x80\xB9", g.F(15), t.navInk);
+		x += g.S(14);
+		for (int i = first; i <= last; ++i) {
+			const int w = widths[std::size_t(i)];
+			if (i == m_tab) {
+				const float sl = t.dark ? 0.0f : g.F(8);
+				c.FillQuad(float(x) + sl, float(g.navY + g.S(2)), float(x + w) + sl, float(g.navY + g.S(2)), float(x + w) - sl, float(g.navY + g.navH),
+					float(x) - sl, float(g.navY + g.navH), t.navOnBg);
+				if (t.dark) c.Frame(x, g.navY + g.S(2), w, g.navH - g.S(2), std::max(1, g.S(2)), t.focus);
+			}
+			c.Spaced(x + padX, ty, names[std::size_t(i)], fs, sp, i == m_tab ? t.navOnInk : t.navInk);
+			x += w;
+		}
+		if (last + 1 < kTabCount) c.Text(x + g.S(4), ty - g.S(2), "\xE2\x80\xBA", g.F(15), t.navInk);
+	}
+
+	void App::DrawEmpty(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, const std::string& a_text)
+	{
+		const auto lines = c.Wrap(a_text, g.F(13), w - g.S(24), 4);
+		int        yy = y + g.S(20);
+		for (const auto& ln : lines) {
+			c.Text(x + g.S(12), yy, ln, g.F(13), t.dim);
+			yy += g.S(19);
+		}
+	}
+
+	void App::DrawList(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h)
+	{
+		const Lang l = L();
+		const auto rows = Rows();
+		const bool open = m_market->IsOpen();
+		c.Spaced(x + g.S(8), y, Tr(l, S::kSecurity), g.F(9), g.F(1.5f), t.dim);
+		const std::string right = Tr(l, open ? S::kPriceDay : S::kCloseDay);
+		const float       fs = g.F(9), sp = g.F(1.5f);
+		c.Spaced(x + w - g.S(8) - c.SpacedWidth(right, fs, sp), y, right, fs, sp, t.dim);
+		const int top = y + g.S(16), rowH = g.S(40), gap = g.S(2);
+		m_rowsVisible = std::max(1, (y + h - top + gap) / (rowH + gap));
+		if (rows.empty()) {
+			DrawEmpty(c, t, g, x, top, w, Tr(l, m_tab == kTabWatch ? S::kEmptyWatch : S::kEmptyDepot));
+			return;
+		}
+		auto& sel = m_sel[std::size_t(m_tab)];
+		auto& first = m_top[std::size_t(m_tab)];
+		sel = std::clamp(sel, 0, int(rows.size()) - 1);
+		if (sel < first) first = sel;
+		if (sel >= first + m_rowsVisible) first = sel - m_rowsVisible + 1;
+		first = std::clamp(first, 0, std::max(0, int(rows.size()) - m_rowsVisible));
+
+		for (int r = 0; r < m_rowsVisible && first + r < int(rows.size()); ++r) {
+			const int   ci = rows[std::size_t(first + r)];
+			const auto& co = m_market->Companies()[std::size_t(ci)];
+			const auto  q = m_market->QuoteOf(ci);
+			const bool  isSel = first + r == sel;
+			const int   ry = top + r * (rowH + gap);
+			const int   edge = isSel ? g.S(4) : (t.dark ? std::max(1, g.S(2)) : g.S(4));
+			if (isSel) {
+				c.Fill(x, ry, w, rowH, t.selBg);
+				if (t.dark) c.Frame(x, ry, w, rowH, std::max(1, g.S(2)), t.focus);
+			} else {
+				c.Fill(x, ry, w, rowH, t.rowBg, t.rowA);
+			}
+			c.Fill(x, ry, edge, rowH, isSel ? t.selEdge : t.rowEdge);
+			const Rgb ink = isSel ? t.selInk : t.ink, dim = isSel ? t.selDim : t.dim;
+			const Rgb up = isSel ? t.upSel : t.up, dn = isSel ? t.downSel : t.down;
+			const bool rising = q.ChangePct() >= 0;
+			int tx = x + g.S(12);
+			c.Text(tx, ry + g.S(5), co.ticker, g.F(14), ink, 1.0f, true);
+			if (m_watch.count(co.ticker)) Star(c, float(tx + c.TextWidth(co.ticker, g.F(14)) + g.S(9)), float(ry + g.S(12)), g.F(5), t.dark || isSel ? Hex(0xF3C63E) : Hex(0xC99A1E));
+			const int nameW = std::max(g.S(40), w * 36 / 100);
+			c.Text(tx, ry + g.S(23), c.Fit(co.name, g.F(10), nameW), g.F(10), dim);
+			// the small curve
+			const int  spW = g.S(40), spH = g.S(18), spX = x + w * 50 / 100, spY = ry + (rowH - spH) / 2;
+			const auto sp = m_market->Spark(ci, 18);
+			if (w > g.S(200)) {
+				const auto [lo, hi] = std::minmax_element(sp.begin(), sp.end());
+				Polyline(c, Points(sp, float(spX), float(spY), float(spW), float(spH), *lo, *hi), g.F(1.5f), rising ? up : dn);
+			}
+			c.TextRight(x + w - g.S(8), ry + g.S(5), Num(l, q.price), g.F(13), ink);
+			c.TextRight(x + w - g.S(8), ry + g.S(23), Pct(l, q.ChangePct()), g.F(10), rising ? up : dn);
+		}
+		// more rows below / above
+		if (first + m_rowsVisible < int(rows.size())) Triangle(c, float(x + w / 2), float(y + h - g.S(3)), g.F(4), false, t.dim);
+	}
+
+	void App::DrawDetail(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h)
+	{
+		const Lang l = L();
+		const int  ci = Selected();
+		c.Fill(x, y, w, h, t.panel, t.panelA);
+		if (t.dark) c.Frame(x, y, w, h, 1, t.line);
+		c.Fill(x, y, w, std::max(2, g.S(t.dark ? 3 : 4)), t.accent);
+		// the kiosk's diagonal bands, faint, in the corner
+		c.FillQuad(float(x + w) - g.F(78), float(y + h), float(x + w) - g.F(56), float(y + h), float(x + w), float(y + h) - g.F(120), float(x + w),
+			float(y + h) - g.F(73), t.accent, 0.10f);
+		c.FillQuad(float(x + w) - g.F(40), float(y + h), float(x + w) - g.F(24), float(y + h), float(x + w), float(y + h) - g.F(50), float(x + w),
+			float(y + h) - g.F(16), t.accent, 0.10f);
+		if (ci < 0) return;
+		const auto& co = m_market->Companies()[std::size_t(ci)];
+		const auto  q = m_market->QuoteOf(ci);
+		const bool  open = m_market->IsOpen();
+		const int   ix = x + g.S(14), iw = w - g.S(28);
+		int         yy = y + g.S(12);
+
+		std::string lbl = std::string(SectorName(l, co.sector)) + " \xC2\xB7 " + co.ticker;
+		Upper(lbl);
+		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);
+		yy += g.S(13);
+		c.Text(ix, yy, c.Fit(co.name, g.F(18), iw), g.F(18), t.ink);
+		yy += g.S(25);
+		const bool  rising = q.Change() >= 0;
+		const int   pw = c.Text(ix, yy, Credits(l, q.price), g.F(26), t.ink);
+		const Rgb   chg = rising ? t.up : t.down;
+		Triangle(c, float(ix + pw + g.S(12)), float(yy + g.S(19)), g.F(5), rising, chg);
+		c.Text(ix + pw + g.S(20), yy + g.S(12), Signed(l, q.Change()) + " (" + Pct(l, q.ChangePct()) + ")", g.F(12), chg);
+		yy += g.S(38);
+
+		// range chips
+		const int range = (!g.wide && m_detail) ? m_detailRange : m_settings.range;
+		const S   names[3] = { S::kRangeDay, S::kRangeWeek, S::kRangeMonth };
+		int       rx = ix;
+		for (int i = 0; i < 3; ++i) {
+			const std::string n = Tr(l, names[i]);
+			const int         cw = c.SpacedWidth(n, g.F(9), g.F(1)) + g.S(16), chH = g.S(17);
+			if (t.dark) {
+				if (i == range) c.Fill(rx, yy + chH - std::max(1, g.S(2)), cw, std::max(1, g.S(2)), t.cyan);
+			} else {
+				if (i == range) c.Fill(rx, yy, cw, chH, t.accentDark);
+				else c.Frame(rx, yy, cw, chH, 1, t.line);
+			}
+			c.Spaced(rx + g.S(8), yy + g.S(4), n, g.F(9), g.F(1), i == range ? (t.dark ? t.ink : Hex(0xFFFFFF)) : t.dim);
+			rx += cw - 1;
+		}
+		yy += g.S(24);
+
+		// the chart
+		const int  bottomBlock = g.S(open ? 108 : 150);
+		const int  chartH = std::max(g.S(40), y + h - yy - bottomBlock);
+		const auto hist = m_market->History(ci, Range(range));
+		if (!hist.empty()) {
+			auto [lo, hi] = std::minmax_element(hist.begin(), hist.end());
+			double loV = *lo, hiV = *hi;
+			const double padV = std::max(1.0, (hiV - loV) * 0.12);
+			loV -= padV, hiV += padV;
+			for (int i = 0; i < 3; ++i) c.Fill(ix, yy + g.S(4) + i * (chartH - g.S(14)) / 2, iw, 1, t.ink, 0.08f);
+			// the day fills up from the opening to the close (the first point is yesterday's close)
+			const std::size_t slots = range == 0 ? std::size_t(kCloseHour - kOpenHour + 2) : 0;
+			const auto pts = Points(hist, float(ix), float(yy + g.S(4)), float(iw), float(chartH - g.S(14)), loV, hiV, slots);
+			const Rgb  col = hist.back() >= hist.front() ? t.up : t.down;
+			c.AreaUnder(pts, yy + chartH, col, 0.14f);
+			Polyline(c, pts, g.F(2), col);
+			if (range == 0) {
+				for (int hh = kOpenHour; hh <= kCloseHour; hh += 2) {
+					const float fx = float(ix) + float(iw) * float(hh - kOpenHour + 1) / float(kCloseHour - kOpenHour + 1);
+					c.Fill(int(fx), yy + g.S(4), 1, chartH - g.S(14), t.ink, 0.05f);
+					c.Text(int(fx) - g.S(10), yy + chartH - g.S(10), Clock(hh, 0), g.F(8), t.faint);
+				}
+			}
+		}
+		yy += chartH + g.S(6);
+
+		// key values
+		const auto owned = m_market->Owned(ci);
+		const auto hit = m_market->Holdings().find(ci);
+		auto kv = [&](int col, int row, S label, const std::string& value, Rgb vc) {
+			const int kx = ix + col * (iw / 2), ky = yy + row * g.S(26);
+			c.Spaced(kx, ky, Tr(l, label), g.F(9), g.F(1), t.dim);
+			c.Text(kx, ky + g.S(11), value, g.F(12), vc);
+		};
+		if (owned > 0 && hit != m_market->Holdings().end()) {
+			const double profit = (q.price - hit->second.cost) * double(owned);
+			kv(0, 0, S::kInDepot, std::to_string(owned) + " " + Tr(l, S::kShares), t.ink);
+			kv(1, 0, S::kAvgCost, Credits(l, hit->second.cost), t.ink);
+			kv(0, 1, S::kProfit, Signed(l, profit) + " Cr", profit >= 0 ? t.up : t.down);
+		} else {
+			kv(0, 0, S::kInDepot, "\xE2\x80\x94", t.ink);
+			kv(1, 0, S::kAvgCost, "\xE2\x80\x94", t.ink);
+			kv(0, 1, S::kProfit, "\xE2\x80\x94", t.ink);
+		}
+		kv(1, 1, S::kHighLow, Num(l, q.high) + " / " + Num(l, q.low), t.ink);
+
+		// the buttons (what Enter does)
+		const int by = y + h - g.S(44), bh = g.S(32);
+		auto button = [&](int bx, int bw, const std::string& text, bool on, bool off) {
+			if (on) {
+				c.Fill(bx, by, bw, bh, t.btnOnBg);
+				if (!t.dark) c.Frame(bx - g.S(2), by - g.S(2), bw + g.S(4), bh + g.S(4), std::max(1, g.S(2)), t.cyan);
+			} else {
+				if (!t.dark) c.Fill(bx, by, bw, bh, t.btnBg);
+				c.Frame(bx, by, bw, bh, 1, t.btnLine);
+			}
+			const float fs = g.F(11), sp = g.F(open ? 2 : 1);
+			const int   tw = c.SpacedWidth(text, fs, sp);
+			c.Spaced(bx + (bw - tw) / 2, by + (bh - int(fs * 1.2f)) / 2, text, fs, sp, on ? t.btnOnInk : t.btnInk, off ? 0.4f : 1.0f);
+		};
+		const bool watched = m_watch.count(co.ticker) > 0;
+		if (open) {
+			const int bw = (iw - g.S(8)) / 2;
+			button(ix, bw, Tr(l, S::kBuy), m_tab != kTabDepot, false);
+			button(ix + bw + g.S(8), bw, Tr(l, S::kSell), m_tab == kTabDepot, owned == 0);
+		} else {
+			const int bw = (iw - g.S(12)) / 3;
+			button(ix, bw, Tr(l, S::kBuy), false, true);
+			button(ix + bw + g.S(6), bw, Tr(l, S::kSell), false, true);
+			button(ix + 2 * (bw + g.S(6)), bw, Tr(l, watched ? S::kUnwatch : S::kWatch), true, false);
+			// when it opens again
+			const double until = m_market->UntilOpen();
+			char         buf[64];
+			std::snprintf(buf, sizeof(buf), Tr(l, S::kOpensIn), int(until), int((until - std::floor(until)) * 60.0));
+			std::string hint = Tr(l, S::kClosedHint);
+			const auto  at = hint.find("%s");
+			if (at != std::string::npos) hint.replace(at, 2, buf);
+			int hy = by - g.S(36);
+			for (const auto& ln : c.Wrap(hint, g.F(10), iw, 2)) {
+				c.Text(ix, hy, ln, g.F(10), t.dim);
+				hy += g.S(14);
+			}
+		}
+	}
+
+	void App::DrawDepot(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h)
+	{
+		const Lang   l = L();
+		const double value = m_market->PortfolioValue(), cost = m_market->PortfolioCost(), day = m_market->PortfolioDayChange();
+		const double before = value - day;
+		// three tiles
+		const int tileH = g.S(46), tg = g.S(8), tw = (w - 2 * tg) / 3;
+		auto tile = [&](int i, S label, const std::string& big, const std::string& small, Rgb col) {
+			const int tx = x + i * (tw + tg);
+			c.Fill(tx, y, tw, tileH, t.panel, t.panelA);
+			if (t.dark) c.Frame(tx, y, tw, tileH, 1, t.line);
+			c.Fill(tx, y, tw, std::max(2, g.S(3)), t.accent);
+			c.Spaced(tx + g.S(10), y + g.S(9), Tr(l, label), g.F(9), g.F(1.5f), t.dim);
+			const int bw = c.Text(tx + g.S(10), y + g.S(21), big, g.F(18), col);
+			if (!small.empty()) c.Text(tx + g.S(10) + bw + g.S(5), y + g.S(28), small, g.F(11), col);
+		};
+		tile(0, S::kDepotValue, Credits(l, value), "", t.ink);
+		tile(1, S::kToday, Signed(l, day), before > 0 ? Pct(l, (value / before - 1.0) * 100.0) : "", day >= 0 ? t.up : t.down);
+		tile(2, S::kOverall, Signed(l, value - cost), cost > 0 ? Pct(l, (value / cost - 1.0) * 100.0) : "", value - cost >= 0 ? t.up : t.down);
+		int yy = y + tileH + g.S(10);
+
+		const auto& hold = m_market->Holdings();
+		if (hold.empty()) {
+			DrawEmpty(c, t, g, x, yy, w, Tr(l, S::kEmptyDepot));
+			return;
+		}
+		// the sectors as one bar
+		static const Rgb kSectorCol[kSectors] = { Hex(0x16B544), Hex(0x3FD6E6), Hex(0xF3C63E), Hex(0x8A7CF0), Hex(0xE8873A), Hex(0x9BC53D), Hex(0xE0607E), Hex(0x8A948E) };
+		double bySector[kSectors] = {};
+		for (const auto& [ci, hd] : hold) bySector[m_market->Companies()[std::size_t(ci)].sector] += double(hd.qty) * m_market->QuoteOf(ci).price;
+		int bx = x;
+		const int barH = g.S(8);
+		std::string legend;
+		int lx = x;
+		for (int s = 0; s < kSectors; ++s) {
+			if (bySector[s] <= 0) continue;
+			const int bw = value > 0 ? int(std::lround(double(w) * bySector[s] / value)) : 0;
+			c.Fill(bx, yy, std::min(bw, x + w - bx), barH, kSectorCol[s]);
+			bx += bw;
+			const std::string txt = std::string(SectorName(l, s)) + " " + Num(l, bySector[s] / value * 100.0) + (l.en ? "%" : " %");
+			const int         need = g.S(12) + c.TextWidth(txt, g.F(10)) + g.S(12);
+			if (lx + need <= x + w) {
+				c.Fill(lx, yy + barH + g.S(6), g.S(8), g.S(8), kSectorCol[s]);
+				c.Text(lx + g.S(12), yy + barH + g.S(4), txt, g.F(10), t.dim);
+				lx += need;
+			}
+		}
+		yy += barH + g.S(22);
+
+		// the table
+		const S   cols[5] = { S::kColStock, S::kColQty, S::kColPrice, S::kColValue, S::kColProfit };
+		const int colR[5] = { 0, int(float(w) * 0.50f), int(float(w) * 0.64f), int(float(w) * 0.82f), w - g.S(8) };
+		c.Spaced(x + g.S(8), yy, Tr(l, cols[0]), g.F(9), g.F(1.5f), t.dim);
+		for (int i = 1; i < 5; ++i) {
+			const std::string n = Tr(l, cols[i]);
+			c.Spaced(x + colR[i] - c.SpacedWidth(n, g.F(9), g.F(1.5f)), yy, n, g.F(9), g.F(1.5f), t.dim);
+		}
+		yy += g.S(15);
+		const auto rows = Rows();
+		const int  rowH = g.S(34), gap = g.S(3);
+		m_rowsVisible = std::max(1, (y + h - yy + gap) / (rowH + gap));
+		auto& sel = m_sel[std::size_t(m_tab)];
+		auto& first = m_top[std::size_t(m_tab)];
+		sel = std::clamp(sel, 0, int(rows.size()) - 1);
+		if (sel < first) first = sel;
+		if (sel >= first + m_rowsVisible) first = sel - m_rowsVisible + 1;
+		first = std::clamp(first, 0, std::max(0, int(rows.size()) - m_rowsVisible));
+		for (int r = 0; r < m_rowsVisible && first + r < int(rows.size()); ++r) {
+			const int   ci = rows[std::size_t(first + r)];
+			const auto& co = m_market->Companies()[std::size_t(ci)];
+			const auto& hd = hold.at(ci);
+			const auto  q = m_market->QuoteOf(ci);
+			const bool  isSel = first + r == sel;
+			const int   ry = yy + r * (rowH + gap);
+			if (isSel) {
+				c.Fill(x, ry, w, rowH, t.selBg);
+				if (t.dark) c.Frame(x, ry, w, rowH, std::max(1, g.S(2)), t.focus);
+			} else {
+				c.Fill(x, ry, w, rowH, t.rowBg, t.rowA);
+			}
+			c.Fill(x, ry, isSel || !t.dark ? g.S(4) : std::max(1, g.S(2)), rowH, isSel ? t.selEdge : t.rowEdge);
+			const Rgb ink = isSel ? t.selInk : t.ink, dim = isSel ? t.selDim : t.dim;
+			const int ty = ry + (rowH - g.S(16)) / 2;
+			const int tkw = c.Text(x + g.S(12), ty, co.ticker, g.F(13), ink, 1.0f, true);
+			c.Text(x + g.S(12) + tkw + g.S(6), ty + g.S(3), c.Fit(co.name, g.F(10), colR[1] - g.S(60) - tkw - g.S(18)), g.F(10), dim);
+			c.TextRight(x + colR[1], ty, std::to_string(hd.qty), g.F(13), ink);
+			c.TextRight(x + colR[2], ty, Num(l, q.price), g.F(13), ink);
+			c.TextRight(x + colR[3], ty, Num(l, q.price * double(hd.qty)), g.F(13), ink);
+			const double pct = hd.cost > 0 ? (q.price / hd.cost - 1.0) * 100.0 : 0.0;
+			c.TextRight(x + colR[4], ty, Pct(l, pct), g.F(13), pct >= 0 ? (isSel ? t.upSel : t.up) : (isSel ? t.downSel : t.down));
+		}
+		if (first + m_rowsVisible < int(rows.size())) Triangle(c, float(x + w / 2), float(y + h - g.S(3)), g.F(4), false, t.dim);
+	}
+
+	void App::DrawOptions(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h)
+	{
+		const Lang l = L();
+		struct Row
+		{
+			S                        name, sub;
+			std::vector<std::string> values;
+			int                      on = -1;
+		};
+		std::vector<Row> rows = {
+			{ S::kOptTheme, S::kOptThemeSub, { Tr(l, S::kThemeStandard), Tr(l, S::kThemeDark) }, m_settings.dark ? 1 : 0 },
+			{ S::kOptLang, S::kOptLangSub, { Tr(l, S::kLangAuto), "DEUTSCH", "ENGLISH" }, m_settings.language },
+			{ S::kOptStart, S::kOptStartSub, { Tr(l, S::kTabDepot), Tr(l, S::kTabAll), Tr(l, S::kTabWatch) }, m_settings.start },
+			{ S::kOptChart, S::kOptChartSub, { Tr(l, S::kRangeDay), Tr(l, S::kRangeWeek), Tr(l, S::kRangeMonth) }, m_settings.range },
+			{ S::kOptTicker, S::kOptTickerSub, { Tr(l, S::kOn), Tr(l, S::kOff) }, m_settings.ticker ? 0 : 1 },
+			{ S::kOptWidget, S::kOptWidgetSub, { Tr(l, S::kOn), Tr(l, S::kOff) }, m_settings.widget ? 0 : 1 },
+			{ S::kOptReset, S::kOptResetSub, {}, -1 },
+		};
+		for (auto& r : rows)
+			for (auto& v : r.values) Upper(v);
+		const int rowH = g.S(40), gap = g.S(3);
+		const int visible = std::max(1, (h + gap) / (rowH + gap));
+		const int first = std::clamp(m_optRow - visible + 1, 0, std::max(0, int(rows.size()) - visible));
+		for (int i = 0; i < visible && first + i < int(rows.size()); ++i) {
+			const auto& r = rows[std::size_t(first + i)];
+			const bool  isSel = first + i == m_optRow;
+			const int   ry = y + i * (rowH + gap);
+			c.Fill(x, ry, w, rowH, t.rowBg, t.rowA);
+			if (t.dark && isSel) c.Fill(x, ry, w, rowH, t.selBg, 0.45f);
+			c.Fill(x, ry, isSel || !t.dark ? g.S(4) : std::max(1, g.S(2)), rowH, isSel ? t.selEdge : t.rowEdge);
+			if (isSel) c.Frame(x, ry, w, rowH, std::max(1, g.S(2)), t.focus);
+			c.Text(x + g.S(16), ry + g.S(6), r.name == S::kOptReset ? Tr(l, r.name) : Tr(l, r.name), g.F(14), t.ink);
+			c.Text(x + g.S(16), ry + g.S(24), c.Fit(Tr(l, r.sub), g.F(10), w / 2), g.F(10), t.dim);
+			// the values, right-aligned
+			const float fs = g.F(10), sp = g.F(1.5f);
+			int         vw = 0;
+			std::vector<int> ws;
+			for (const auto& v : r.values) {
+				ws.push_back(c.SpacedWidth(v, fs, sp) + g.S(20));
+				vw += ws.back() - 1;
+			}
+			int vx = x + w - g.S(14) - vw;
+			const int vh = g.S(22), vy = ry + (rowH - vh) / 2;
+			for (std::size_t k = 0; k < r.values.size(); ++k) {
+				const bool on = int(k) == r.on;
+				if (on) c.Fill(vx, vy, ws[k], vh, t.dark ? t.accent : t.accentDark);
+				else c.Frame(vx, vy, ws[k], vh, 1, t.dark ? t.btnLine : t.line);
+				c.Spaced(vx + g.S(10), vy + (vh - int(fs * 1.2f)) / 2, r.values[k], fs, sp, on ? Hex(0xFFFFFF) : t.dim);
+				vx += ws[k] - 1;
+			}
+			if (r.values.empty()) c.TextRight(x + w - g.S(16), ry + g.S(12), "Enter", g.F(12), t.dim);
+		}
+		// what the demo is
+		if (m_market->Demo()) {
+			const int ny = y + visible * (rowH + gap) + g.S(4);
+			if (ny + g.S(16) <= y + h) c.Text(x + g.S(4), ny, std::string(Tr(l, S::kDemoNote)) + "  \xC2\xB7  v" + kVersion, g.F(10), t.faint);
+		}
+	}
+
+	void App::DrawTicker(Canvas& c, const Theme& t, const Layout& g)
+	{
+		const Lang l = L();
+		const int  x = g.pad, w = g.W - 2 * g.pad, y = g.tickerY, h = g.tickerH;
+		const bool toast = !m_toast.empty() && m_host.NowMs() < m_toastUntil;
+		const Rgb  bg = toast && m_toastError ? Hex(0x5A221C) : t.signBg;
+		const Rgb  edge = toast && m_toastError ? Hex(0xFF8A70) : t.signEdge;
+		c.Fill(x, y, w, h, bg);
+		c.Frame(x, y, w, h, std::max(1, g.S(2)), edge);
+		const std::string tag = toast ? (m_toastError ? "!" : "GAL BANK") : Tr(l, S::kNews);
+		const float       fs = g.F(9), sp = g.F(2);
+		const int         tw = c.SpacedWidth(tag, fs, sp) + g.S(16);
+		c.Fill(x, y, tw, h, edge);
+		c.Spaced(x + g.S(8), y + (h - int(fs * 1.2f)) / 2, tag, fs, sp, t.signTag);
+		std::string text;
+		if (toast) {
+			text = m_toast;
+		} else {
+			for (const auto& [ci, pct] : m_market->Movers(4)) {
+				if (!text.empty()) text += "  \xC2\xB7  ";
+				char buf[160];
+				const auto& name = m_market->Companies()[std::size_t(ci)].name;
+				const auto  p = Pct(l, std::fabs(pct), false);
+				std::snprintf(buf, sizeof(buf), Tr(l, pct >= 0 ? S::kUp : S::kDown), name.c_str(), p.c_str());
+				text += buf;
+			}
+		}
+		const int avail = w - tw - g.S(16);
+		c.Text(x + tw + g.S(8), y + (h - g.S(14)) / 2, c.Fit(text, g.F(11), avail), g.F(11), t.signInk);
+	}
+
+	void App::DrawPrompts(Canvas& c, const Theme& t, const Layout& g)
+	{
+		const Lang l = L();
+		std::vector<std::pair<std::string, std::string>> p;
+		const std::string ud = "\xE2\x86\x91\xE2\x86\x93", lr = "\xE2\x86\x90\xE2\x86\x92";
+		if (m_order.open) {
+			p = { { lr, Tr(l, m_order.row == 1 ? S::kKeyAmount : S::kKeyChange) }, { ud, Tr(l, S::kKeyRow) }, { "Enter", Tr(l, S::kKeyConfirm) } };
+		} else if (m_tab == kTabOptions) {
+			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, S::kKeyChange) }, { "Back", Tr(l, S::kKeyDone) } };
+		} else if (m_detail && !g.wide) {
+			p = { { lr, Tr(l, S::kKeyRange) }, { "Enter", Tr(l, m_market->IsOpen() ? S::kKeyTrade : S::kKeyWatch) }, { "Back", Tr(l, S::kKeyBack) } };
+		} else {
+			const S enter = !g.wide ? S::kKeyOpen : !m_market->IsOpen() ? S::kKeyWatch : m_tab == kTabDepot ? S::kKeySell : S::kKeyTrade;
+			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, m_tab >= kTabFirstSector ? S::kKeySector : S::kKeyTab) }, { "Enter", Tr(l, enter) } };
+		}
+		// framed key caps and labels, right-aligned, a rule above (the phone's style)
+		const float full = float(g.H) / 0.9235f;
+		float       pf = std::max(12.0f, std::min(full * 0.034f, g.F(20)));
+		auto        width = [&](float f) {
+            int wsum = 0;
+            for (const auto& [key, label] : p) wsum += c.TextWidth(label, f) + c.TextWidth(key, f * 0.85f) + int(f * 0.8f) + int(f * 0.4f) + int(f * 1.1f);
+            return wsum;
+		};
+		while (pf > 8.0f && width(pf) > g.W - 2 * g.pad) pf *= 0.94f;
+		c.Fill(g.pad, g.promptTop, g.W - 2 * g.pad, 1, t.line);
+		const int boxH = int(pf * 1.45f), by = g.promptTop + (g.promptH - boxH) / 2;
+		int       x = g.W - g.pad;
+		for (auto it = p.rbegin(); it != p.rend(); ++it) {
+			x -= c.TextWidth(it->second, pf);
+			c.Text(x, by + int(pf * 0.2f), it->second, pf, t.ink);
+			const int kw = c.TextWidth(it->first, pf * 0.85f) + int(pf * 0.8f);
+			x -= kw + int(pf * 0.4f);
+			c.Frame(x, by, kw, boxH, 2, t.ink);
+			c.Text(x + int(pf * 0.4f), by + int(pf * 0.28f), it->first, pf * 0.85f, t.ink);
+			x -= int(pf * 1.1f);
+		}
+	}
+
+	void App::DrawOrder(Canvas& c, const Theme& t, const Layout& g)
+	{
+		const Lang  l = L();
+		const auto& o = m_order;
+		const auto& co = m_market->Companies()[std::size_t(o.company)];
+		const auto  q = m_market->QuoteOf(o.company);
+		c.Fill(0, 0, g.W, g.H, t.shade, t.shadeA);
+
+		const int w = std::min(g.S(420), g.W - g.S(24));
+		const int hh = g.S(o.side == 2 ? 230 : 372);
+		const int x = (g.W - w) / 2, y = std::max(g.S(6), (g.promptTop - hh) / 2);
+		c.Fill(x, y, w, hh, t.dark ? Hex(0x0F2413) : Hex(0xFBFCFB));
+		c.Frame(x - g.S(3), y - g.S(3), w + g.S(6), hh + g.S(6), g.S(3), t.cyan, 0.35f);
+		c.Frame(x, y, w, hh, std::max(1, g.S(2)), t.dark ? t.signEdge : t.accent);
+
+		// title band
+		const int bandH = g.S(28);
+		c.HGradient(x + 1, y + 1, w - 2, bandH, t.headA, t.headB);
+		c.Spaced(x + g.S(16), y + g.S(9), Tr(l, o.side == 1 ? S::kOrderSell : o.side == 0 ? S::kOrderBuy : S::kOrder), g.F(10), g.F(2), Hex(0xFFFFFF));
+		const std::string cash = std::string(Tr(l, S::kCash)) + " " + Credits(l, m_market->Cash());
+		c.TextRight(x + w - g.S(16), y + g.S(7), cash, g.F(11), Hex(0xFFFFFF));
+
+		const int ix = x + g.S(18), iw = w - g.S(36);
+		int       yy = y + bandH + g.S(12);
+		const int nw = c.Text(ix, yy, c.Fit(co.name, g.F(19), iw * 2 / 3), g.F(19), t.ink);
+		c.Text(ix + nw + g.S(8), yy + g.S(6), co.ticker + " \xC2\xB7 " + Credits(l, q.price), g.F(12), t.dim);
+		yy += g.S(32);
+
+		auto focusFrame = [&](int fx, int fy, int fw, int fh, bool focus) {
+			if (focus) c.Frame(fx - g.S(3), fy - g.S(3), fw + g.S(6), fh + g.S(6), std::max(1, g.S(2)), t.cyan);
+		};
+
+		// side: buy / sell / watch
+		{
+			const S   names[3] = { S::kBuy, S::kSell, m_watch.count(co.ticker) ? S::kUnwatch : S::kWatch };
+			const int sw = iw / 3, sh = g.S(28);
+			for (int i = 0; i < 3; ++i) {
+				const int  sx = ix + i * sw;
+				const bool on = i == o.side;
+				const bool off = i == 1 && m_market->Owned(o.company) == 0;
+				if (on) c.Fill(sx, yy, sw, sh, t.dark ? t.selBg : t.accentDark);
+				c.Frame(sx, yy, sw, sh, 1, on && t.dark ? t.signEdge : t.line);
+				const std::string n = Tr(l, names[i]);
+				const float       fs = g.F(11), sp = g.F(1.5f);
+				const int         tw = c.SpacedWidth(n, fs, sp);
+				c.Spaced(sx + (sw - tw) / 2, yy + (sh - int(fs * 1.2f)) / 2, n, fs, sp, on ? Hex(0xFFFFFF) : t.dim, off ? 0.4f : 1.0f);
+			}
+			focusFrame(ix, yy, iw, sh, o.row == 0);
+			yy += sh + g.S(14);
+		}
+
+		if (o.side != 2) {
+			// quantity
+			const int qh = g.S(44);
+			c.Fill(ix, yy, iw, qh, t.dark ? Hex(0x17301C) : Hex(0xFFFFFF));
+			c.Frame(ix, yy, iw, qh, std::max(1, g.S(2)), t.dark ? t.signEdge : t.accent);
+			c.Text(ix + g.S(12), yy + g.S(8), "\xE2\x80\xB9", g.F(24), t.dark ? t.up : t.accentDark);
+			c.TextRight(ix + iw - g.S(12), yy + g.S(8), "\xE2\x80\xBA", g.F(24), t.dark ? t.up : t.accentDark);
+			const std::string n = std::to_string(o.qty), unit = std::string(" ") + Tr(l, S::kQuantity);
+			const int         tw = c.TextWidth(n, g.F(26)) + c.TextWidth(unit, g.F(14));
+			const int         nx = ix + (iw - tw) / 2;
+			const int         adv = c.Text(nx, yy + g.S(6), n, g.F(26), t.ink);
+			c.Text(nx + adv, yy + g.S(16), unit, g.F(14), t.dim);
+			focusFrame(ix, yy, iw, qh, o.row == 1);
+			yy += qh + g.S(10);
+
+			// quick buttons
+			const std::string labels[4] = { "+1", "+10", "+100", std::string(Tr(l, S::kMax)) + " (" + std::to_string(OrderMax()) + ")" };
+			const int         qg = g.S(5), qw = (iw - 3 * qg) / 4, qbh = g.S(22);
+			for (int i = 0; i < 4; ++i) {
+				const int  qx = ix + i * (qw + qg);
+				const bool focus = o.row == 2 && o.quick == i;
+				if (focus) c.Fill(qx, yy, qw, qbh, t.dark ? t.selBg : t.accentDark);
+				c.Frame(qx, yy, qw, qbh, 1, t.line);
+				c.TextCentered(qx + qw / 2, yy + (qbh - g.S(14)) / 2, labels[i], g.F(11), focus ? Hex(0xFFFFFF) : t.dim);
+			}
+			yy += qbh + g.S(14);
+
+			// the sums
+			const double value = q.price * double(o.qty), fee = Fee(value);
+			const double total = o.side == 0 ? value + fee : value - fee;
+			const double after = o.side == 0 ? m_market->Cash() - total : m_market->Cash() + total;
+			auto sumRow = [&](S label, const std::string& v, bool bold, Rgb col) {
+				c.Text(ix, yy, Tr(l, label), g.F(bold ? 16 : 13), bold ? t.ink : t.dim, 1.0f, bold);
+				c.TextRight(ix + iw, yy, v, g.F(bold ? 16 : 13), col, bold);
+				yy += g.S(bold ? 24 : 20);
+			};
+			sumRow(S::kValue, Credits(l, value), false, t.ink);
+			sumRow(S::kFee, Credits(l, fee), false, t.ink);
+			c.Fill(ix, yy - g.S(2), iw, 1, t.line);
+			yy += g.S(4);
+			sumRow(S::kTotal, Credits(l, total), true, t.ink);
+			sumRow(S::kAfter, Credits(l, after), false, after < 0 ? t.down : t.ink);
+		}
+
+		// actions
+		const int ah = g.S(32), ay = y + hh - ah - g.S(30), aw = (iw - g.S(8)) / 2;
+		const S   confirm = o.side == 2 ? (m_watch.count(co.ticker) ? S::kUnwatch : S::kWatch) : o.side == 0 ? S::kConfirmBuy : S::kConfirmSell;
+		const std::string names[2] = { Tr(l, S::kCancel), Tr(l, confirm) };
+		const bool        blocked = o.side != 2 && !m_market->IsOpen();
+		for (int i = 0; i < 2; ++i) {
+			const int  ax = ix + i * (aw + g.S(8));
+			const bool on = i == o.action;
+			if (on && i == 1) c.Fill(ax, ay, aw, ah, t.btnOnBg);
+			else if (!t.dark) c.Fill(ax, ay, aw, ah, Hex(0xEEF1EF));
+			c.Frame(ax, ay, aw, ah, 1, on ? (t.dark ? t.signEdge : t.accent) : t.btnLine);
+			const float fs = g.F(11), sp = g.F(1.5f);
+			const int   tw = c.SpacedWidth(names[i], fs, sp);
+			c.Spaced(ax + (aw - tw) / 2, ay + (ah - int(fs * 1.2f)) / 2, names[i], fs, sp, on && i == 1 ? Hex(0xFFFFFF) : t.btnInk,
+				i == 1 && blocked ? 0.45f : 1.0f);
+			if (on && o.row == 3) focusFrame(ax, ay, aw, ah, true);
+		}
+		const std::string note = m_market->Demo() ? Tr(l, S::kDemoNote) : Tr(l, S::kDisclaimer);
+		c.Text(ix, y + hh - g.S(20), c.Fit(note, g.F(9), iw), g.F(9), t.faint);
+	}
+}

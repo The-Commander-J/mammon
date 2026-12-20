@@ -1,0 +1,55 @@
+// The app's words in German and English, and numbers in the style of each.
+#pragma once
+
+#include <string>
+
+namespace Mammon
+{
+	enum class S
+	{
+		kBrokerage, kOpen, kClosed, kDemo,
+		kTabDepot, kTabWatch, kTabAll, kTabOptions,
+		kSecurity, kPriceDay, kCloseDay,
+		kInDepot, kAvgCost, kProfit, kHighLow, kShares, kPieces,
+		kBuy, kSell, kWatch, kUnwatch, kTrade,
+		kRangeDay, kRangeWeek, kRangeMonth,
+		kOrder, kOrderBuy, kOrderSell, kQuantity, kValue, kFee, kTotal, kAfter, kCancel, kConfirmBuy, kConfirmSell, kMax,
+		kDisclaimer, kDemoNote,
+		kDepotValue, kToday, kOverall, kCash,
+		kColStock, kColQty, kColPrice, kColValue, kColProfit,
+		kEmptyDepot, kEmptyWatch,
+		kClosedHint, kOpensIn,
+		kNews,
+		kOptTheme, kOptThemeSub, kThemeStandard, kThemeDark,
+		kOptLang, kOptLangSub, kLangAuto,
+		kOptStart, kOptStartSub,
+		kOptTicker, kOptTickerSub, kOptWidget, kOptWidgetSub, kOptChart, kOptChartSub,
+		kOptReset, kOptResetSub, kOn, kOff,
+		kResetTitle, kResetText, kResetYes, kResetNo,
+		kKeySelect, kKeyTab, kKeySector, kKeyTrade, kKeySell, kKeyWatch, kKeyAmount, kKeyRow, kKeyConfirm, kKeyChange,
+		kKeyDone, kKeyBack, kKeyRange, kKeyOpen,
+		kBought, kSold, kErrClosed, kErrMoney, kErrShares, kWatchOn, kWatchOff,
+		kUp, kDown,
+		kWidget,
+		kAppName,
+	};
+
+	struct Lang
+	{
+		bool en = false;
+	};
+
+	const char* Tr(Lang a_lang, S a_id);
+	const char* SectorName(Lang a_lang, int a_sector);
+
+	// 1.284 / 1,284
+	std::string Num(Lang a_lang, double a_value, int a_decimals = 0);
+	// "1.284 Cr"
+	std::string Credits(Lang a_lang, double a_value);
+	// "+3,0 %" / "+3.0%"
+	std::string Pct(Lang a_lang, double a_value, bool a_sign = true);
+	// "+38" with sign
+	std::string Signed(Lang a_lang, double a_value);
+	// "13:42"
+	std::string Clock(int a_hour, int a_minute);
+}

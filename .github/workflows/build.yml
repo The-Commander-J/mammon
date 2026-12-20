@@ -1,0 +1,60 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "latest"
+
+      - name: config
+        run: xmake config -y --mode=releasedbg --toolchain=msvc
+
+      - name: build
+        run: xmake build -y -vD Mammon
+
+      - name: test
+        shell: pwsh
+        run: |
+          xmake build -y MammonTest
+          $exe = Get-ChildItem build -Recurse -Filter MammonTest.exe | Select-Object -First 1
+          & $exe.FullName "$env:RUNNER_TEMP/screens" "C:\Windows\Fonts\bahnschrift.ttf"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: package
+        shell: pwsh
+        run: |
+          $root = "out/Data/SFSE/Plugins"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          Get-ChildItem build -Recurse -Include Mammon.dll,Mammon.pdb | Copy-Item -Destination $root
+          Get-ChildItem -Recurse out
+
+      # test builds only: an artifact that expires, no releases
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mammon
+          path: out
+          retention-days: 3
+
+      - name: upload screens
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mammon-screens
+          path: ${{ runner.temp }}/screens
+          retention-days: 3
