@@ -766,24 +766,27 @@ namespace Mammon
 	{
 		const Lang l = L();
 		std::vector<std::pair<std::string, std::string>> p;
+		// the same keys and words as the phone's other apps: arrows, Enter, Backspace ("Rücktaste")
 		const std::string ud = "\xE2\x86\x91\xE2\x86\x93", lr = "\xE2\x86\x90\xE2\x86\x92";
+		const std::string back = l.en ? "Backspace" : "R\xC3\xBC" "cktaste";
+		const std::string backLabel = Tr(l, S::kKeyBack);
 		if (m_receipt.open) {
-			p = { { "Enter", Tr(l, S::kKeyClose) } };
+			p = { { "Enter", Tr(l, S::kKeyClose) }, { back, backLabel } };
 		} else if (m_order.open) {
-			p = { { lr, Tr(l, m_order.row == 1 ? S::kKeyAmount : S::kKeyChange) }, { ud, Tr(l, S::kKeyRow) }, { "Enter", Tr(l, S::kKeyConfirm) } };
+			p = { { lr, Tr(l, m_order.row == 1 ? S::kKeyAmount : S::kKeyChange) }, { ud, Tr(l, S::kKeyRow) }, { "Enter", Tr(l, S::kKeyConfirm) }, { back, backLabel } };
 		} else if (m_tab == kTabOptions && !m_optEntered) {
-			p = { { lr, Tr(l, S::kKeyTab) }, { "Enter", Tr(l, S::kKeyOpenOpt) } };
+			p = { { lr, Tr(l, S::kKeyTab) }, { "Enter", Tr(l, S::kKeyOpenOpt) }, { back, backLabel } };
 		} else if (m_tab == kTabOptions) {
-			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, S::kKeyChange) }, { "Back", Tr(l, S::kKeyDone) } };
+			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, S::kKeyChange) }, { back, backLabel } };
 		} else if (m_detail && !g.wide) {
-			p = { { lr, Tr(l, S::kKeyRange) }, { "Enter", Tr(l, m_market->IsOpen() ? S::kKeyTrade : S::kKeyWatch) }, { "Back", Tr(l, S::kKeyBack) } };
+			p = { { lr, Tr(l, S::kKeyRange) }, { "Enter", Tr(l, m_market->IsOpen() ? S::kKeyTrade : S::kKeyWatch) }, { back, backLabel } };
 		} else {
 			const S enter = !g.wide ? S::kKeyOpen : !m_market->IsOpen() ? S::kKeyWatch : m_tab == kTabDepot ? S::kKeySell : S::kKeyTrade;
-			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, m_tab >= kTabFirstSector ? S::kKeySector : S::kKeyTab) }, { "Enter", Tr(l, enter) } };
+			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, m_tab >= kTabFirstSector ? S::kKeySector : S::kKeyTab) }, { "Enter", Tr(l, enter) }, { back, backLabel } };
 		}
 		// framed key caps and labels, right-aligned, a rule above (the phone's style)
 		const float full = float(g.H) / 0.9235f;
-		float       pf = std::max(12.0f, std::min(full * 0.034f, g.F(20)));
+		float       pf = std::max(12.0f, full * 0.034f);  // the size of the other apps' key help
 		auto        width = [&](float f) {
             int wsum = 0;
             for (const auto& [key, label] : p) wsum += c.TextWidth(label, f) + c.TextWidth(key, f * 0.85f) + int(f * 0.8f) + int(f * 0.4f) + int(f * 1.1f);
