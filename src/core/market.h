@@ -29,6 +29,11 @@ namespace Mammon
 
 	enum class Range { kDay, kWeek, kMonth };
 
+	struct Candle
+	{
+		double open = 0, high = 0, low = 0, close = 0;
+	};
+
 	struct Quote
 	{
 		double price = 0, prevClose = 0, high = 0, low = 0;
@@ -78,6 +83,9 @@ namespace Mammon
 		virtual std::vector<double> History(int a_company, Range a_range) const = 0;
 		// the last a_count trading hours, for the small curves in the list
 		virtual std::vector<double> Spark(int a_company, int a_count) const = 0;
+		// candles of a range, oldest first (day: one an hour; week / month: one a trading day). The default builds
+		// them from History, one point to the next.
+		virtual std::vector<Candle> Candles(int a_company, Range a_range) const;
 
 		virtual double                        Cash() const = 0;
 		virtual const std::map<int, Holding>& Holdings() const = 0;
@@ -103,6 +111,14 @@ namespace Mammon
 		// still waiting for an answer of the other mod (the app polls faster then)
 		virtual bool Waiting() const { return false; }
 		virtual bool TakeTrade(TradeNotice& /*a_out*/) { return false; }
+		// everything the screens need has come (prices and names); a_done / a_total: how far loading is
+		virtual bool Loaded() const { return true; }
+		virtual void Progress(int& a_done, int& a_total) const { a_done = a_total = 1; }
+		// false while the app is closed: the market stops asking for news once it has what it needs
+		virtual void SetActive(bool /*a_on*/) {}
+		// remembered between sessions (names, last prices), so the next opening has something to show at once
+		virtual std::string Cache() const { return {}; }
+		virtual void        LoadCache(const std::string& /*a_text*/) {}
 
 		virtual bool IsOpen() const;
 		virtual int  HourOfDay() const;
@@ -141,6 +157,7 @@ namespace Mammon
 		Quote                       QuoteOf(int a_company) const override;
 		std::vector<double>         History(int a_company, Range a_range) const override;
 		std::vector<double>         Spark(int a_company, int a_count) const override;
+		std::vector<Candle>         Candles(int a_company, Range a_range) const override;
 
 		double                        Cash() const override { return m_cash; }
 		const std::map<int, Holding>& Holdings() const override { return m_holdings; }

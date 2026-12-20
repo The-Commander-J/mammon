@@ -271,7 +271,11 @@ namespace
 			++mod.historyAsked;
 			std::vector<double> v;
 			const int           n = a_kind == History::kIntraday ? 5 : a_count;
-			for (int i = 0; i < n; ++i) v.push_back(mod.prices[std::size_t(a_index)] * (0.95 + 0.01 * i));
+			for (int i = 0; i < n; ++i) {
+				const double p = mod.prices[std::size_t(a_index)] * (0.95 + 0.01 * i);
+				if (a_kind == History::kCandles) v.insert(v.end(), { p * 0.99, p * 1.02, p * 0.97, p });
+				else v.push_back(p);
+			}
 			queue.push_back([a_stable, a_kind, a_count, v](SsseMarket& m) { m.OnHistory(a_stable, a_kind, a_count, v); });
 			return true;
 		}
@@ -369,6 +373,20 @@ namespace
 		m.Poll(now += 500, {});
 		m.Poll(now += 500, {});
 		CHECK(m.History(1, Range::kMonth).size() == 30);
+		CHECK(m.Candles(1, Range::kWeek).size() == 7);
+		CHECK(m.Candles(1, Range::kMonth).back().close == 1240);
+		CHECK(m.Loaded());
+		{
+			// the names come back from the cache at once
+			FakeSsse   m2;
+			SsseMarket c2(std::make_unique<FakeBridge>(m2));
+			c2.LoadCache(m.Cache());
+			c2.Poll(1, {});
+			c2.Poll(2, {});
+			CHECK(c2.Companies().size() == 6 && c2.Companies()[1].name == "Nova Galactic");
+			CHECK(c2.Loaded());
+			CHECK(m2.namesAsked == 0);
+		}
 
 		// buying waits for the mod's answer
 		const int max = m.MaxBuy(1);
@@ -460,10 +478,18 @@ namespace
 		Save(app.Render(), "live_636x566_0_connecting");
 		Event t;
 		t.type = kTimer;
+		CHECK(app.Loading() && app.Animating());
+		host.now += 500;
+		app.OnEvent(t);
+		host.now += 500;
+		app.OnEvent(t);
+		Save(app.Render(), "live_636x566_0b_loading");
 		for (int i = 0; i < 4; ++i) {
 			host.now += 500;
 			app.OnEvent(t);
 		}
+		CHECK(!app.Loading());
+		CHECK(host.global.count("cache.ssse") == 1);
 		CHECK(app.GetMarket().Companies().size() == 6);
 		CHECK(app.GetMarket().Companies()[1].name == "Nova Galactic");
 		Save(app.Render(), "live_636x566_1_depot");
@@ -613,6 +639,13 @@ namespace
 		Key(app, kLeft);
 		Key(app, kLeft);  // all -> watch -> depot -> options (wraps)
 		CHECK(app.Tab() == App::kTabOptions);
+		CHECK(!app.OptionsEntered());
+		Key(app, kRight);  // only passes by: on to the next tab
+		CHECK(app.Tab() == App::kTabDepot);
+		Key(app, kLeft);
+		Save(app.Render(), "demo_636x566_options_closed");
+		Key(app, kEnter);  // in
+		CHECK(app.OptionsEntered());
 		Key(app, kRight);  // dark
 		CHECK(app.GetSettings().dark);
 		Key(app, kDown);
@@ -620,6 +653,13 @@ namespace
 		Key(app, kRight);  // English
 		CHECK(app.GetSettings().language == 2);
 		CHECK(host.global["settings"].find("dark=1") != std::string::npos);
+		Key(app, kUp);
+		Key(app, kUp);  // up out of the list
+		CHECK(!app.OptionsEntered() && app.Tab() == App::kTabOptions);
+		Key(app, kDown);
+		CHECK(app.OptionsEntered());
+		Key(app, kBack);
+		CHECK(!app.OptionsEntered());
 		Key(app, kBack);
 		CHECK(app.Tab() != App::kTabOptions);
 
@@ -646,6 +686,7 @@ namespace
 
 		// Back on a board tab is not used: the phone leaves the app
 		Key(app, kBack);
+		Key(app, kBack);
 		Event b;
 		b.type = kKey;
 		b.key = kBack;
@@ -660,7 +701,7 @@ namespace
 				FakeHost host;
 				host.w = w, host.h = h;
 				host.german = !en;
-				if (dark) host.global["settings"] = "dark=1";
+				if (dark) host.global["settings"] = "dark=1;candles=1";
 				App app(host);
 				Open(app);
 				// some shares to show
@@ -690,6 +731,7 @@ namespace
 				for (int i = 0; i < 9; ++i) Key(app, kDown);
 				Save(app.Render(), pre + "4_closed");
 				while (app.Tab() != App::kTabOptions) Key(app, kLeft);
+				Key(app, kEnter);
 				Save(app.Render(), pre + "5_options");
 			}
 	}

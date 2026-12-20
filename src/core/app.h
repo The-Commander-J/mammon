@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.3.0";
+	inline constexpr const char* kVersion = "0.4.0";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -68,6 +68,7 @@ namespace Mammon
 		bool ticker = true;
 		bool widget = true;
 		int  range = 0;     // chart: 0 day, 1 week, 2 month
+		bool candles = false;  // chart style: line or candles
 
 		std::string Save() const;
 		void        Load(const std::string& a_text);
@@ -91,6 +92,8 @@ namespace Mammon
 		bool            OrderOpen() const { return m_order.open; }
 		bool            InDetail() const { return m_detail; }
 		bool            ReceiptOpen() const { return m_receipt.open; }
+		bool            OptionsEntered() const { return m_optEntered; }
+		bool            Loading() const;  // the loading screen of a market in another mod
 		int             ReceiptState() const { return m_receipt.state; }
 		bool            Animating() const;
 		const std::set<std::string>& Watch() const { return m_watch; }
@@ -146,6 +149,7 @@ namespace Mammon
 		bool KeyOptions(int a_key);
 		void OpenReceipt(const TradeResult& a_r);
 		void UpdateAnim();  // the fast timer runs while something moves
+		void StopTickIfIdle();  // the app is closed: the slow timer stops once the market has what it needs
 		void OpenOrder(int a_company, int a_side);
 		void ExecuteOrder();
 		void ToggleWatch(int a_company);
@@ -163,6 +167,7 @@ namespace Mammon
 		void DrawPendingRow(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawTicker(Canvas& c, const Theme& t, const Layout& g);
 		void DrawPrompts(Canvas& c, const Theme& t, const Layout& g);
+		void DrawLoading(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawEmpty(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, const std::string& a_text);
 
 		Host&                   m_host;
@@ -177,6 +182,8 @@ namespace Mammon
 		bool             m_detail = false;  // narrow screens: the detail page of the selected company
 		int              m_detailRange = 0;
 		int              m_optRow = 0;
+		bool             m_optEntered = false;  // on the options tab: inside the list (else only the tab is chosen)
+		bool             m_cacheSaved = false;
 		Order            m_order;
 		Receipt          m_receipt;
 		bool             m_anim = false;

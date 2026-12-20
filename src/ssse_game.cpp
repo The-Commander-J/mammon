@@ -214,17 +214,16 @@ namespace
 
 		bool AskHistory(int a_index, int a_stable, History a_kind, int a_count) override
 		{
-			const bool intraday = a_kind == History::kIntraday;
-			const Args args = [a_index, a_count, intraday](RE::BSScrapArray<RE::BSScript::Variable>& a) {
-				a.resize(intraday ? 1 : 3);
+			const int  argc = a_kind == History::kIntraday ? 1 : a_kind == History::kCandles ? 2 : 3;
+			const Args args = [a_index, a_count, argc](RE::BSScrapArray<RE::BSScript::Variable>& a) {
+				a.resize(std::uint32_t(argc));
 				a[0] = std::int32_t(a_index);
-				if (!intraday) {
-					a[1] = std::int32_t(a_count);
-					a[2] = std::int32_t(1);
-				}
+				if (argc > 1) a[1] = std::int32_t(a_count);
+				if (argc > 2) a[2] = std::int32_t(1);
 				return true;
 			};
-			return Call(kMarketScript, intraday ? "GetIntradayPath" : "GetSessionCloses", args, [a_stable, a_kind, a_count](const RE::BSScript::Variable& v) -> Answer {
+			const char* fn = a_kind == History::kIntraday ? "GetIntradayPath" : a_kind == History::kCandles ? "GetSessionCandles" : "GetSessionCloses";
+			return Call(kMarketScript, fn, args, [a_stable, a_kind, a_count](const RE::BSScript::Variable& v) -> Answer {
 				auto values = Floats(v);
 				return [a_stable, a_kind, a_count, values = std::move(values)](Mammon::SsseMarket& m) { m.OnHistory(a_stable, a_kind, a_count, values); };
 			});

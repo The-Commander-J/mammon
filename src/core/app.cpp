@@ -15,6 +15,7 @@ namespace Mammon
 		constexpr const char* kKeyDemo = "demo";
 		constexpr const char* kKeyWatch = "watch";
 		constexpr const char* kKeyWatchLive = "watch.ssse";
+		constexpr const char* kKeyCacheLive = "cache.ssse";  // company names of the live market (the same for every character)
 		constexpr int         kTimerMs = 2000;
 		constexpr int         kTimerLiveMs = 500;
 		constexpr int         kAnimMs = 90;  // frames while something moves (about 11 a second)  // a market in another mod answers in between: look for its answers often
@@ -43,8 +44,8 @@ namespace Mammon
 	std::string Settings::Save() const
 	{
 		char buf[128];
-		std::snprintf(buf, sizeof(buf), "dark=%d;lang=%d;start=%d;ticker=%d;widget=%d;range=%d", dark ? 1 : 0, language, start, ticker ? 1 : 0,
-			widget ? 1 : 0, range);
+		std::snprintf(buf, sizeof(buf), "dark=%d;lang=%d;start=%d;ticker=%d;widget=%d;range=%d;candles=%d", dark ? 1 : 0, language, start,
+			ticker ? 1 : 0, widget ? 1 : 0, range, candles ? 1 : 0);
 		return buf;
 	}
 
@@ -61,6 +62,7 @@ namespace Mammon
 			else if (key == "ticker") ticker = v != 0;
 			else if (key == "widget") widget = v != 0;
 			else if (key == "range") range = std::clamp(v, 0, 2);
+			else if (key == "candles") candles = v != 0;
 		}
 	}
 
@@ -86,6 +88,8 @@ namespace Mammon
 			if (auto live = m_host.LiveMarket()) {
 				m_market = std::move(live);
 				m_host.Log("live market found: prices and portfolio come from it");
+				if (m_host.StoreGet(false, kKeyCacheLive, v)) m_market->LoadCache(v);
+				m_cacheSaved = m_market->Loaded();
 			}
 		const bool demo = m_market->Demo();
 		if (demo) {
@@ -190,6 +194,7 @@ namespace Mammon
 	{
 		a_tab = ((a_tab % kTabCount) + kTabCount) % kTabCount;
 		if (a_tab == kTabOptions && m_tab != kTabOptions) m_prevTab = m_tab;
+		if (a_tab != m_tab) m_optEntered = false;
 		m_tab = a_tab;
 		m_detail = false;
 		const int n = int(Rows().size());
@@ -309,9 +314,21 @@ namespace Mammon
 		m_receipt = rc;
 	}
 
+	void App::StopTickIfIdle()
+	{
+		if (m_shown) return;
+		if (m_market->Demo() || (m_market->Loaded() && !m_market->Waiting()) || m_market->State() == MarketState::kOffline) m_host.SetTimer("tick", 0);
+	}
+
+	bool App::Loading() const
+	{
+		return !m_market->Demo() && m_market->State() != MarketState::kOffline && !m_market->Loaded();
+	}
+
 	bool App::Animating() const
 	{
 		if (!m_shown) return false;
+		if (Loading() && m_tab != kTabOptions) return true;
 		const auto& rc = m_receipt;
 		if (rc.state == 0 && (rc.open || m_tab == kTabDepot)) return true;  // spinner, moving bar, placeholder row
 		if (rc.open && rc.state > 0 && m_host.NowMs() - rc.resolved < 1200) return true;  // the tick / cross drawing in
@@ -338,6 +355,12 @@ namespace Mammon
 			for (int r = first; r < int(rows.size()) && r < first + m_rowsVisible; ++r) visible.push_back(rows[std::size_t(r)]);
 		}
 		bool changed = m_market->Poll(m_host.NowMs(), visible);
+		if (!m_cacheSaved && m_market->Loaded()) {
+			// the names, for the next session
+			const auto cache = m_market->Cache();
+			if (!cache.empty()) m_host.StoreSet(false, kKeyCacheLive, &cache);
+			m_cacheSaved = true;
+		}
 		TradeNotice n;
 		while (m_market->TakeTrade(n)) {
 			const Lang  l = L();
@@ -430,11 +453,28 @@ namespace Mammon
 
 	bool App::KeyOptions(int a_key)
 	{
-		const int kRows = m_market->Demo() ? 7 : 6;  // theme, language, start, chart, ticker, widget, reset (demo only)
+		const int kRows = m_market->Demo() ? 8 : 7;  // theme, language, start, chart range, chart style, ticker, widget, reset (demo)
+		if (!m_optEntered) {
+			// only the tab is chosen: Left / Right go on to the next tab, Enter or Down open the list
+			switch (a_key) {
+			case kLeft:
+			case kRight: SetTab(m_tab + (a_key == kLeft ? -1 : 1)); return true;
+			case kEnter:
+			case kDown:
+				m_optEntered = true;
+				m_optRow = 0;
+				return true;
+			case kBack: SetTab(m_prevTab); return true;
+			default: return false;
+			}
+		}
 		switch (a_key) {
-		case kUp: m_optRow = std::max(0, m_optRow - 1); return true;
+		case kUp:
+			if (m_optRow == 0) m_optEntered = false;  // up out of the list, back to the tab
+			else --m_optRow;
+			return true;
 		case kDown: m_optRow = std::min(kRows - 1, m_optRow + 1); return true;
-		case kBack: SetTab(m_prevTab); return true;
+		case kBack: m_optEntered = false; return true;
 		case kLeft:
 		case kRight:
 			{
@@ -445,19 +485,17 @@ namespace Mammon
 				case 1: s.language = std::clamp(s.language + d, 0, 2); break;
 				case 2: s.start = std::clamp(s.start + d, 0, 2); break;
 				case 3: s.range = std::clamp(s.range + d, 0, 2); break;
-				case 4: s.ticker = d < 0; break;
-				case 5: s.widget = d < 0; break;
-				default:
-					// Left / Right on the last row leave the options like on every other tab
-					SetTab(m_tab + d);
-					return true;
+				case 4: s.candles = d > 0; break;
+				case 5: s.ticker = d < 0; break;
+				case 6: s.widget = d < 0; break;
+				default: return true;  // the reset row takes Enter only
 				}
 				SaveSettings();
 				UpdateWidget();
 				return true;
 			}
 		case kEnter:
-			if (m_optRow == 6 && m_market->Demo()) {
+			if (m_optRow == 7 && m_market->Demo()) {
 				const Lang l = L();
 				m_host.Dialog("reset", Tr(l, S::kResetTitle), Tr(l, S::kResetText), Tr(l, S::kResetYes), Tr(l, S::kResetNo));
 			}
@@ -520,7 +558,11 @@ namespace Mammon
 			if (!m_loaded) LoadState();
 			m_shown = true;
 			Refresh();
-			if (a_ev.target == "settings") SetTab(kTabOptions);
+			if (a_ev.target == "settings") {
+				SetTab(kTabOptions);
+				m_optEntered = true;
+			}
+			m_market->SetActive(true);
 			m_host.SetPage("{ \"id\": \"mammon\", \"canvas\": \"mem:screen\", \"blocks\": [] }");
 			m_host.SetTimer("tick", m_market->Demo() ? kTimerMs : kTimerLiveMs);
 			PollMarket();
@@ -529,10 +571,18 @@ namespace Mammon
 			return 0;
 		case kClose:
 			m_shown = false;
-			m_host.SetTimer("tick", 0);
+			m_market->SetActive(false);
+			StopTickIfIdle();
 			return 0;
 		case kPhone:
-			if (a_ev.value == 1 && !m_loaded) LoadState();
+			if (a_ev.value == 1 && !m_loaded) {
+				LoadState();
+				if (!m_market->Demo()) {
+					// a game is loaded: fetch prices and names now, so the first opening does not wait for them
+					m_market->SetActive(false);
+					m_host.SetTimer("tick", kTimerLiveMs);
+				}
+			}
 			return 0;
 		case kLanguage:
 			UpdateWidget();
@@ -546,6 +596,11 @@ namespace Mammon
 				}
 				Refresh();
 				const bool news = PollMarket();
+				if (!m_shown) {
+					if (news) UpdateWidget();
+					StopTickIfIdle();
+					return 0;
+				}
 				const int  minute = int(std::floor(m_market->Time() * 60.0));
 				const bool toastEnded = !m_toast.empty() && m_host.NowMs() >= m_toastUntil;
 				if (toastEnded) m_toast.clear();

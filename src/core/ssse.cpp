@@ -243,6 +243,22 @@ namespace Mammon
 		n.result.total = m_pending.total;
 		n.result.fee = m_pending.fee;
 		m_notices.push_back(n);
+		if (n.result.code == TradeResult::kOk && n.company >= 0 && n.company < int(m_snap.rows.size()) && m_snap.market.size() > 8) {
+			// book it at once, so the portfolio has no gap until the next snapshot says the same
+			auto&        r = m_snap.rows[std::size_t(n.company)];
+			const double gross = n.result.total + (a_qty > 0 ? -n.result.fee : n.result.fee);
+			if (a_qty > 0) {
+				r.held += a_qty;
+				r.cost += gross;
+				m_snap.market[8] -= n.result.total;
+			} else {
+				const double avg = r.held > 0 ? r.cost / double(r.held) : 0.0;
+				r.held = std::max(0, r.held + a_qty);
+				r.cost = std::max(0.0, r.cost + avg * double(a_qty));
+				m_snap.market[8] += n.result.total;
+			}
+			Rebuild();
+		}
 		m_pending = {};
 		m_snapSoon = true;  // the portfolio and the cash changed
 		m_changed = true;
@@ -309,7 +325,8 @@ namespace Mammon
 		}
 
 		// a new snapshot every few seconds (the mod's own page does the same), at once after a trade
-		if (!m_askedSnap.on && (m_lastSnap < 0 || m_snapSoon || a_nowMs - m_lastSnap >= kRefreshMs)) {
+		const bool refresh = m_active ? a_nowMs - m_lastSnap >= kRefreshMs : !m_have;
+		if (!m_askedSnap.on && (m_lastSnap < 0 || m_snapSoon || refresh)) {
 			m_snapSoon = false;
 			if (m_bridge->AskSnapshot()) {
 				m_askedSnap = { a_nowMs, true };
@@ -324,7 +341,7 @@ namespace Mammon
 
 		if (m_have) {
 			// names: a few at a time
-			int budget = 4 - int(m_askedNames.size());
+			int budget = 16 - int(m_askedNames.size());
 			for (std::size_t i = 0; i < m_snap.rows.size(); ++i) {
 				const auto& r = m_snap.rows[i];
 				if (budget <= 0) break;
@@ -339,10 +356,11 @@ namespace Mammon
 			auto wanted = std::move(m_wanted);
 			m_wanted.clear();
 			for (const auto& [c, range] : wanted) {
-				const auto kind = range == 0 ? SsseBridge::History::kIntraday : SsseBridge::History::kCloses;
-				AskHistory(c, kind, range == 0 ? 0 : range == 1 ? 7 : 30, a_nowMs, seriesBudget);
+				const auto kind = range == 0 ? SsseBridge::History::kIntraday : SsseBridge::History::kCandles;
+				AskHistory(c, kind, range == 0 ? 0 : 30, a_nowMs, seriesBudget);
 			}
-			for (const int c : a_visible) AskHistory(c, SsseBridge::History::kIntraday, 0, a_nowMs, seriesBudget);
+			if (m_active)
+				for (const int c : a_visible) AskHistory(c, SsseBridge::History::kIntraday, 0, a_nowMs, seriesBudget);
 		}
 
 		const bool changed = m_changed;
@@ -396,8 +414,20 @@ namespace Mammon
 	std::vector<double> SsseMarket::History(int a_company, Range a_range) const
 	{
 		const int  range = a_range == Range::kDay ? 0 : a_range == Range::kWeek ? 1 : 2;
-		const auto kind = range == 0 ? SsseBridge::History::kIntraday : SsseBridge::History::kCloses;
-		const int  count = range == 0 ? 0 : range == 1 ? 7 : 30;
+		if (range > 0) {
+			// the closes of the session candles
+			const auto cs = Candles(a_company, a_range);
+			if (!cs.empty()) {
+				std::vector<double> v;
+				for (const auto& c : cs) v.push_back(c.close);
+				return v;
+			}
+			const auto q = QuoteOf(a_company);
+			if (q.price <= 0) return {};
+			return { q.price, q.price };
+		}
+		const auto kind = SsseBridge::History::kIntraday;
+		const int  count = 0;
 		const auto s = Find(a_company, kind, count);
 		if (!s || s->key != SessionKey()) m_wanted.emplace_back(a_company, range);
 		if (s) {
@@ -538,5 +568,70 @@ namespace Mammon
 		const int step = slots > 8 ? slots / 4 : 2;
 		for (int s = step; s < slots; s += step) out.emplace_back(s, s * 24 / slots);
 		return out;
+	}
+
+	std::vector<Candle> SsseMarket::Candles(int a_company, Range a_range) const
+	{
+		if (a_range == Range::kDay) return Market::Candles(a_company, a_range);
+		const auto s = Find(a_company, SsseBridge::History::kCandles, 30);
+		if (!s || s->key != SessionKey()) m_wanted.emplace_back(a_company, a_range == Range::kWeek ? 1 : 2);
+		std::vector<Candle> out;
+		if (!s) return out;
+		for (std::size_t i = 0; i + 3 < s->values.size(); i += 4) out.push_back({ s->values[i], s->values[i + 1], s->values[i + 2], s->values[i + 3] });
+		const std::size_t keep = a_range == Range::kWeek ? 7 : 30;
+		if (out.size() > keep) out.erase(out.begin(), out.end() - std::ptrdiff_t(keep));
+		// the newest candle ends at the price now
+		const auto q = QuoteOf(a_company);
+		if (!out.empty() && q.price > 0) {
+			auto& c = out.back();
+			c.close = q.price;
+			c.high = std::max(c.high, q.price);
+			c.low = std::min(c.low, q.price);
+		}
+		return out;
+	}
+
+	bool SsseMarket::Loaded() const
+	{
+		if (!m_have) return false;
+		for (const auto& r : m_snap.rows)
+			if (!m_names.count(r.stable)) return false;
+		return true;
+	}
+
+	void SsseMarket::Progress(int& a_done, int& a_total) const
+	{
+		a_total = 1 + std::max<int>(int(m_snap.rows.size()), 64);
+		a_done = m_have ? 1 : 0;
+		for (const auto& r : m_snap.rows)
+			if (m_names.count(r.stable)) ++a_done;
+		if (m_have) a_total = 1 + int(m_snap.rows.size());
+	}
+
+	std::string SsseMarket::Cache() const
+	{
+		std::string out;
+		for (const auto& [id, name] : m_names) {
+			if (name.find('\n') != std::string::npos || name.find('\t') != std::string::npos) continue;
+			out += std::to_string(id) + "\t" + name + "\n";
+		}
+		return out;
+	}
+
+	void SsseMarket::LoadCache(const std::string& a_text)
+	{
+		std::size_t start = 0;
+		while (start < a_text.size()) {
+			std::size_t end = a_text.find('\n', start);
+			if (end == std::string::npos) end = a_text.size();
+			const std::string line = a_text.substr(start, end - start);
+			const auto        tab = line.find('\t');
+			if (tab != std::string::npos && tab > 0) {
+				const int id = std::atoi(line.substr(0, tab).c_str());
+				if (id >= 0 && tab + 1 < line.size()) m_names[id] = line.substr(tab + 1);
+			}
+			start = end + 1;
+		}
+		Rebuild();
 	}
 }

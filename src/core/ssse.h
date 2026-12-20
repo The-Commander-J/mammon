@@ -50,7 +50,7 @@ namespace Mammon
 	class SsseBridge
 	{
 	public:
-		enum class History { kIntraday, kCloses };
+		enum class History { kIntraday, kCloses, kCandles };  // kCandles: open, high, low, close a session
 
 		virtual ~SsseBridge() = default;
 		// each returns false when the game did not take the call; the answer comes later through Drain
@@ -88,6 +88,12 @@ namespace Mammon
 		bool        Poll(int64_t a_nowMs, const std::vector<int>& a_visible) override;
 		bool        Waiting() const override;
 		bool        TakeTrade(TradeNotice& a_out) override;
+		bool        Loaded() const override;
+		void        Progress(int& a_done, int& a_total) const override;
+		void        SetActive(bool a_on) override { m_active = a_on; }
+		std::string Cache() const override;
+		void        LoadCache(const std::string& a_text) override;
+		std::vector<Candle> Candles(int a_company, Range a_range) const override;
 
 		const std::vector<Company>& Companies() const override { return m_companies; }
 		Quote                       QuoteOf(int a_company) const override;
@@ -163,5 +169,6 @@ namespace Mammon
 		std::vector<TradeNotice> m_notices;
 		int64_t                  m_now = 0;
 		bool                     m_changed = false;
+		bool                     m_active = true;
 	};
 }

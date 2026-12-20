@@ -97,6 +97,14 @@ namespace Mammon
 		return h < kOpenHour ? kOpenHour - h : 24.0 - h + kOpenHour;
 	}
 
+	std::vector<Candle> Market::Candles(int a_company, Range a_range) const
+	{
+		const auto          h = History(a_company, a_range);
+		std::vector<Candle> out;
+		for (std::size_t i = 1; i < h.size(); ++i) out.push_back({ h[i - 1], std::max(h[i - 1], h[i]), std::min(h[i - 1], h[i]), h[i] });
+		return out;
+	}
+
 	std::vector<std::pair<int, int>> Market::DayMarks() const
 	{
 		std::vector<std::pair<int, int>> out;
@@ -222,6 +230,42 @@ namespace Mammon
 		const int64_t day = FloorDiv(now, 24);
 		for (int k = days; k >= 1; --k) out.push_back(PriceAt(a_company, (day - k) * 24 + kCloseHour));
 		out.push_back(PriceAt(a_company, now));
+		return out;
+	}
+
+	std::vector<Candle> DemoMarket::Candles(int a_company, Range a_range) const
+	{
+		std::vector<Candle> out;
+		const int64_t       now = TradingHour(m_time);
+		const uint64_t      seed = Seed(m_companies[std::size_t(a_company)].ticker) + 77;
+		// a candle from a_from (the price before) over the trading hours a_h0 .. a_h1
+		auto candle = [&](int64_t a_from, int64_t a_h0, int64_t a_h1) {
+			Candle c;
+			c.open = PriceAt(a_company, a_from);
+			c.high = c.low = c.open;
+			for (int64_t h = a_h0; h <= a_h1; ++h) {
+				const double p = PriceAt(a_company, h);
+				// the price wandered a little inside the hour
+				const double wig = p * 0.004 * (1.0 + Hash(seed, h));
+				c.high = std::max(c.high, p + wig);
+				c.low = std::min(c.low, p - wig * 0.8);
+				c.close = p;
+			}
+			c.high = std::round(c.high), c.low = std::round(std::max(1.0, c.low));
+			return c;
+		};
+		if (a_range == Range::kDay) {
+			const int64_t open = FloorDiv(now, 24) * 24 + kOpenHour;
+			for (int64_t h = open; h <= now; ++h) out.push_back(candle(h == open ? PrevClose(now) : h - 1, h, h));
+			return out;
+		}
+		const int     days = a_range == Range::kWeek ? 7 : 30;
+		const int64_t day = FloorDiv(now, 24);
+		for (int k = days - 1; k >= 0; --k) {
+			const int64_t d = day - k, h0 = d * 24 + kOpenHour, h1 = k == 0 ? now : d * 24 + kCloseHour;
+			if (h1 < h0) continue;
+			out.push_back(candle(PrevClose(h0), h0, h1));
+		}
 		return out;
 	}
 

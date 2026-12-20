@@ -208,12 +208,13 @@ namespace Mammon
 		const int cx = g.pad, cw = W - 2 * g.pad, cy = g.contentY, ch = g.contentBottom - g.contentY;
 		if (m_tab == kTabOptions) {
 			DrawOptions(c, t, g, cx, cy, cw, ch);
+		} else if (Loading()) {
+			DrawLoading(c, t, g, cx, cy, cw, ch);
 		} else if (m_market->Companies().empty()) {
-			// a market in another mod that has not answered (yet)
-			const bool off = m_market->State() == MarketState::kOffline;
+			// a market in another mod that does not answer
 			c.Fill(cx, cy, cw, ch, t.panel, t.panelA);
-			c.Fill(cx, cy, cw, std::max(2, g.S(4)), off ? Hex(0xC9472F) : t.accent);
-			DrawEmpty(c, t, g, cx, cy + g.S(8), cw, Tr(L(), off ? S::kOfflineText : S::kWaitMarket));
+			c.Fill(cx, cy, cw, std::max(2, g.S(4)), Hex(0xC9472F));
+			DrawEmpty(c, t, g, cx, cy + g.S(8), cw, Tr(L(), S::kOfflineText));
 		} else if (m_tab == kTabDepot && g.wide) {
 			DrawDepot(c, t, g, cx, cy, cw, ch);
 		} else if (m_detail && !g.wide) {
@@ -443,7 +444,37 @@ namespace Mammon
 		// the chart
 		const int  bottomBlock = g.S(open ? 108 : 150);
 		const int  chartH = std::max(g.S(40), y + h - yy - bottomBlock);
-		const auto hist = m_market->History(ci, Range(range));
+		const auto hist = m_settings.candles ? std::vector<double>{} : m_market->History(ci, Range(range));
+		if (m_settings.candles) {
+			// candles: a wick from low to high, a body from open to close; green when it closed higher
+			const auto cs = m_market->Candles(ci, Range(range));
+			if (!cs.empty()) {
+				double loV = cs.front().low, hiV = cs.front().high;
+				for (const auto& k : cs) loV = std::min(loV, k.low), hiV = std::max(hiV, k.high);
+				const double padV = std::max(1.0, (hiV - loV) * 0.12);
+				loV -= padV, hiV += padV;
+				const int   top = yy + g.S(4), ch = chartH - g.S(14);
+				const auto  Y = [&](double v) { return float(top) + float((hiV - v) / (hiV - loV)) * float(ch); };
+				for (int i = 0; i < 3; ++i) c.Fill(ix, top + i * ch / 2, iw, 1, t.ink, 0.08f);
+				const std::size_t slots = range == 0 ? std::max(cs.size(), std::size_t(std::max(1, m_market->DaySlots() - 1))) : cs.size();
+				const float       sw = float(iw) / float(slots), bw = std::max(2.0f, sw * 0.62f);
+				if (range == 0) {
+					for (const auto& [slot, hh] : m_market->DayMarks()) {
+						const float fx = float(ix) + sw * float(slot);
+						c.Fill(int(fx), top, 1, ch, t.ink, 0.05f);
+						c.Text(int(fx) - g.S(10), yy + chartH - g.S(10), Clock(hh, 0), g.F(8), t.faint);
+					}
+				}
+				for (std::size_t i = 0; i < cs.size(); ++i) {
+					const auto& k = cs[i];
+					const float cxk = float(ix) + sw * (float(i) + 0.5f);
+					const Rgb   col = k.close >= k.open ? t.up : t.down;
+					c.Line(cxk, Y(k.high), cxk, Y(k.low), std::max(1.0f, g.F(1.2f)), col);
+					const float y0 = Y(std::max(k.open, k.close)), y1 = Y(std::min(k.open, k.close));
+					c.Fill(int(cxk - bw / 2), int(y0), std::max(1, int(bw)), std::max(1, int(y1 - y0)), col);
+				}
+			}
+		}
 		if (!hist.empty()) {
 			auto [lo, hi] = std::minmax_element(hist.begin(), hist.end());
 			double loV = *lo, hiV = *hi;
@@ -640,6 +671,7 @@ namespace Mammon
 			{ S::kOptLang, S::kOptLangSub, { Tr(l, S::kLangAuto), "DEUTSCH", "ENGLISH" }, m_settings.language },
 			{ S::kOptStart, S::kOptStartSub, { Tr(l, S::kTabDepot), Tr(l, S::kTabAll), Tr(l, S::kTabWatch) }, m_settings.start },
 			{ S::kOptChart, S::kOptChartSub, { Tr(l, S::kRangeDay), Tr(l, S::kRangeWeek), Tr(l, S::kRangeMonth) }, m_settings.range },
+			{ S::kOptStyle, S::kOptStyleSub, { Tr(l, S::kStyleLine), Tr(l, S::kStyleCandles) }, m_settings.candles ? 1 : 0 },
 			{ S::kOptTicker, S::kOptTickerSub, { Tr(l, S::kOn), Tr(l, S::kOff) }, m_settings.ticker ? 0 : 1 },
 			{ S::kOptWidget, S::kOptWidgetSub, { Tr(l, S::kOn), Tr(l, S::kOff) }, m_settings.widget ? 0 : 1 },
 			{ S::kOptReset, S::kOptResetSub, {}, -1 },
@@ -652,7 +684,7 @@ namespace Mammon
 		const int first = std::clamp(m_optRow - visible + 1, 0, std::max(0, int(rows.size()) - visible));
 		for (int i = 0; i < visible && first + i < int(rows.size()); ++i) {
 			const auto& r = rows[std::size_t(first + i)];
-			const bool  isSel = first + i == m_optRow;
+			const bool  isSel = m_optEntered && first + i == m_optRow;
 			const int   ry = y + i * (rowH + gap);
 			c.Fill(x, ry, w, rowH, t.rowBg, t.rowA);
 			if (t.dark && isSel) c.Fill(x, ry, w, rowH, t.selBg, 0.45f);
@@ -678,6 +710,18 @@ namespace Mammon
 				vx += ws[k] - 1;
 			}
 			if (r.values.empty()) c.TextRight(x + w - g.S(16), ry + g.S(12), "Enter", g.F(12), t.dim);
+		}
+		if (!m_optEntered) {
+			// only the tab is chosen: the list rests under a veil, a sign says how to get in
+			const int lh = std::min(visible, int(rows.size())) * (rowH + gap);
+			c.Fill(x, y, w, lh, t.dark ? Hex(0x000000) : t.bgTop, t.dark ? 0.45f : 0.55f);
+			const std::string hint = Tr(l, S::kOptEnter);
+			const float       fs = g.F(11), sp = g.F(1.5f);
+			const int         pw = c.SpacedWidth(hint, fs, sp) + g.S(36), ph = g.S(32);
+			const int         px = x + (w - pw) / 2, py = y + std::max(g.S(20), lh / 2 - ph / 2);
+			c.Fill(px, py, pw, ph, t.signBg);
+			c.Frame(px, py, pw, ph, std::max(1, g.S(2)), t.signEdge);
+			c.Spaced(px + g.S(18), py + (ph - int(fs * 1.2f)) / 2, hint, fs, sp, t.signInk);
 		}
 		// what the demo is
 		{
@@ -727,6 +771,8 @@ namespace Mammon
 			p = { { "Enter", Tr(l, S::kKeyClose) } };
 		} else if (m_order.open) {
 			p = { { lr, Tr(l, m_order.row == 1 ? S::kKeyAmount : S::kKeyChange) }, { ud, Tr(l, S::kKeyRow) }, { "Enter", Tr(l, S::kKeyConfirm) } };
+		} else if (m_tab == kTabOptions && !m_optEntered) {
+			p = { { lr, Tr(l, S::kKeyTab) }, { "Enter", Tr(l, S::kKeyOpenOpt) } };
 		} else if (m_tab == kTabOptions) {
 			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, S::kKeyChange) }, { "Back", Tr(l, S::kKeyDone) } };
 		} else if (m_detail && !g.wide) {
@@ -1051,5 +1097,86 @@ namespace Mammon
 		const std::string up = l.en ? "CLOSE" : "SCHLIESSEN";
 		const float fs = g.F(11), sp = g.F(2);
 		c.Spaced(bx + (bw - c.SpacedWidth(up, fs, sp)) / 2, by + (bh - int(fs * 1.2f)) / 2, up, fs, sp, t.btnOnInk);
+	}
+
+	void App::DrawLoading(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h)
+	{
+		const Lang    l = L();
+		const int64_t now = m_host.NowMs();
+		c.Fill(x, y, w, h, t.panel, t.panelA);
+		if (t.dark) c.Frame(x, y, w, h, 1, t.line);
+		c.Fill(x, y, w, std::max(2, g.S(4)), t.accent);
+		// the kiosk's stripes, drifting slowly through the panel
+		for (int k = 0; k < 3; ++k) {
+			const float off = std::fmod(float(now) / 40.0f + float(k) * float(w) / 3.0f, float(w) + g.F(160)) - g.F(80);
+			const float sx = float(x) + off;
+			c.FillQuad(sx, float(y + h), sx + g.F(26), float(y + h), sx + g.F(26) + g.F(90), float(y + 4), sx + g.F(90), float(y + 4), t.accent, 0.05f);
+		}
+
+		const int ix = x + g.S(24), iw = w - g.S(48);
+		// a price line drawing itself, over and over, with a glowing point at its head
+		const int   chH = std::min(g.S(120), h / 3), chY = y + g.S(26);
+		const float cycle = float(now % 3200) / 3200.0f;
+		const int   n = 48;
+		std::vector<std::pair<float, float>> pts;
+		for (int i = 0; i <= n; ++i) {
+			const float u = float(i) / float(n);
+			if (u > cycle * 1.15f) break;
+			const float v = 0.5f + 0.22f * std::sin(u * 7.3f + 1.0f) + 0.12f * std::sin(u * 17.0f) + 0.18f * (u - 0.5f);
+			pts.emplace_back(float(ix) + u * float(iw), float(chY) + (1.0f - v) * float(chH));
+		}
+		for (int i = 0; i < 3; ++i) c.Fill(ix, chY + i * chH / 2, iw, 1, t.ink, 0.06f);
+		if (pts.size() >= 2) {
+			c.AreaUnder(pts, chY + chH, t.accent, 0.12f);
+			for (std::size_t i = 1; i < pts.size(); ++i) c.Line(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second, g.F(2.2f), t.dark ? t.up : t.accentDark);
+			const auto& hd = pts.back();
+			const float pulse = 0.5f + 0.5f * std::sin(float(now % 800) / 800.0f * 6.2831853f);
+			c.FillCircle(int(hd.first), int(hd.second), g.F(7) + g.F(3) * pulse, t.cyan, 0.25f);
+			c.FillCircle(int(hd.first), int(hd.second), g.F(3.5f), t.cyan);
+		}
+		int yy = chY + chH + g.S(22);
+
+		// the title with turning dots, then the steps
+		Spinner(c, float(ix) + g.F(10), float(yy) + g.F(10), g.F(9), g.F(2), now, t.dark ? t.cyan : t.accentDark);
+		c.Spaced(ix + g.S(30), yy + g.S(2), Tr(l, S::kLoadTitle), g.F(14), g.F(2.5f), t.ink);
+		yy += g.S(36);
+		int done = 0, total = 1;
+		m_market->Progress(done, total);
+		const bool connected = m_market->State() == MarketState::kReady;
+		auto       step = [&](bool a_done, bool a_now, const std::string& a_text) {
+            const float cx = float(ix) + g.F(8), cy = float(yy) + g.F(8);
+            if (a_done) {
+                c.FillCircle(int(cx), int(cy), g.F(7), t.dark ? Hex(0x16B544) : Hex(0x118A35));
+                c.Line(cx - g.F(3.5f), cy, cx - g.F(1), cy + g.F(3), g.F(1.8f), Hex(0xFFFFFF));
+                c.Line(cx - g.F(1), cy + g.F(3), cx + g.F(4), cy - g.F(3), g.F(1.8f), Hex(0xFFFFFF));
+            } else if (a_now) {
+                Spinner(c, cx, cy, g.F(6), g.F(1.4f), now, t.dark ? t.cyan : t.accentDark);
+            } else {
+                c.Frame(int(cx - g.F(6)), int(cy - g.F(6)), int(g.F(12)), int(g.F(12)), 1, t.dim);
+            }
+            c.Text(ix + g.S(26), yy, a_text, g.F(13), a_done ? t.dim : t.ink);
+            yy += g.S(24);
+		};
+		step(connected, !connected, Tr(l, S::kLoadConnect));
+		const int names = std::max(0, done - (connected ? 1 : 0)), all = std::max(1, total - 1);
+		step(connected && done >= total, connected, std::string(Tr(l, S::kLoadNames)) + (connected ? "  " + std::to_string(names) + " / " + std::to_string(all) : ""));
+		yy += g.S(6);
+
+		// the bar: how far, with a light running along it
+		const int   barH = std::max(4, g.S(6));
+		const float frac = std::clamp(float(done) / float(std::max(1, total)), 0.0f, 1.0f);
+		c.Fill(ix, yy, iw, barH, t.dark ? Hex(0x17301C) : Hex(0xB9C1BC));
+		const int fw = std::max(g.S(6), int(float(iw) * std::max(0.04f, frac)));
+		c.HGradient(ix, yy, fw, barH, t.accentDark, t.accent);
+		const float ph = float(now % 1300) / 1300.0f;
+		const int   gx = ix + int(ph * float(fw));
+		c.Fill(std::max(ix, gx - g.S(12)), yy, std::min(g.S(24), ix + fw - std::max(ix, gx - g.S(12))), barH, Hex(0xFFFFFF), 0.35f);
+		c.TextRight(ix + iw, yy + barH + g.S(5), std::to_string(int(frac * 100.0f + 0.5f)) + " %", g.F(11), t.dim);
+		yy += barH + g.S(26);
+		for (const auto& ln : c.Wrap(Tr(l, S::kLoadHint), g.F(10), iw, 3)) {
+			if (yy + g.S(14) > y + h) break;
+			c.Text(ix, yy, ln, g.F(10), t.faint);
+			yy += g.S(14);
+		}
 	}
 }
