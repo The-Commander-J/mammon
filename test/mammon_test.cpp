@@ -220,6 +220,7 @@ namespace
 		double                   ut = 13.5;
 		int                      serial = 1;
 		bool                     answerSnapshots = true;
+		bool                     holdTrades = false;  // the answers to Buy / Sell wait until this is false again
 		int                      tradeCode = 0;  // 0: the real outcome
 		int                      asked = 0, namesAsked = 0, historyAsked = 0, trades = 0;
 
@@ -293,11 +294,15 @@ namespace
 				}
 				++mod.serial;
 			}
-			(holdTrades ? held : queue).push_back([a_stable, a_qty, code](SsseMarket& m) { m.OnTrade(a_stable, a_qty, code); });
+			(holdTrades || mod.holdTrades ? held : queue).push_back([a_stable, a_qty, code](SsseMarket& m) { m.OnTrade(a_stable, a_qty, code); });
 			return true;
 		}
 		void Drain(SsseMarket& a_market) override
 		{
+			if (!holdTrades && !mod.holdTrades && !held.empty()) {
+				queue.insert(queue.end(), held.begin(), held.end());
+				held.clear();
+			}
 			auto q = std::move(queue);
 			queue.clear();
 			for (auto& f : q) f(a_market);
@@ -478,14 +483,65 @@ namespace
 		app.OnEvent(k);
 		k.key = kRight;  // confirm is the default action
 		app.OnEvent(k);
+		mod.holdTrades = true;
 		k.key = kEnter;
 		app.OnEvent(k);
 		CHECK(!app.OrderOpen());
 		CHECK(mod.trades == 1);
+		CHECK(app.ReceiptOpen() && app.ReceiptState() == 0);
+		CHECK(app.Animating());
+		Save(app.Render(), "live_636x566_5_receipt_running");
+		// the placeholder in the portfolio while the order runs
+		host.now += 12000;
+		app.OnEvent(t);
+		k.key = kBack;
+		app.OnEvent(k);  // closes the confirmation, the order runs on
+		CHECK(!app.ReceiptOpen() && app.ReceiptState() == 0);
+		k.key = kLeft;
+		app.OnEvent(k);
+		app.OnEvent(k);
+		CHECK(app.Tab() == App::kTabDepot);
+		CHECK(app.Animating());
+		Save(app.Render(), "live_636x566_7_depot_pending");
+		k.key = kRight;
+		app.OnEvent(k);
+		app.OnEvent(k);
+		mod.holdTrades = false;
 		for (int i = 0; i < 4; ++i) {
 			host.now += 500;
 			app.OnEvent(t);
 		}
+		CHECK(app.ReceiptState() == 1);
+		CHECK(!app.Animating());  // closed and done: nothing moves
+		CHECK(app.GetMarket().Holdings().size() == 2);
+		// a confirmation that is open when the answer comes draws its tick
+		mod.holdTrades = true;
+		k.key = kEnter;
+		app.OnEvent(k);
+		k.key = kDown;
+		app.OnEvent(k);
+		app.OnEvent(k);
+		k.key = kEnter;
+		app.OnEvent(k);
+		CHECK(app.ReceiptOpen() && app.ReceiptState() == 0);
+		mod.holdTrades = false;
+		for (int i = 0; i < 3; ++i) {
+			host.now += 500;
+			app.OnEvent(t);
+		}
+		CHECK(app.ReceiptState() == 1 && app.Animating());
+		host.now += 350;
+		Save(app.Render(), "live_636x566_6_receipt_drawing");
+		host.now += 2000;
+		Save(app.Render(), "live_636x566_6_receipt_done");
+		Event a;
+		a.type = kTimer;
+		a.target = "anim";
+		app.OnEvent(a);
+		CHECK(!app.Animating());
+		k.key = kBack;
+		app.OnEvent(k);
+		CHECK(!app.ReceiptOpen());
 		CHECK(app.GetMarket().Holdings().size() == 2);
 		// watchlist by stable id, saved apart from the demo's
 		k.key = kEnter;
@@ -527,6 +583,10 @@ namespace
 		Key(app, kEnter);  // to the actions
 		Key(app, kEnter);  // confirm
 		CHECK(!app.OrderOpen());
+		CHECK(app.ReceiptOpen() && app.ReceiptState() == 1);  // the demo executes at once
+		Save(app.Render(), "demo_636x566_receipt");
+		Key(app, kEnter);  // closes the confirmation
+		CHECK(!app.ReceiptOpen());
 		CHECK(app.GetMarket().Holdings().size() == 1);
 		CHECK(app.GetMarket().Holdings().begin()->second.qty == 3);
 		CHECK(host.character.count("demo") == 1);

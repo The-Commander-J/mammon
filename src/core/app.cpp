@@ -16,7 +16,8 @@ namespace Mammon
 		constexpr const char* kKeyWatch = "watch";
 		constexpr const char* kKeyWatchLive = "watch.ssse";
 		constexpr int         kTimerMs = 2000;
-		constexpr int         kTimerLiveMs = 500;  // a market in another mod answers in between: look for its answers often
+		constexpr int         kTimerLiveMs = 500;
+		constexpr int         kAnimMs = 90;  // frames while something moves (about 11 a second)  // a market in another mod answers in between: look for its answers often
 		constexpr int64_t     kToastMs = 6000;
 
 		std::string Format(const char* a_fmt, const std::string& a, const std::string& b = {}, const std::string& c = {})
@@ -255,7 +256,7 @@ namespace Mammon
 		const auto  r = m_market->Trade(m_order.company, m_order.side == 0 ? m_order.qty : -m_order.qty);
 		switch (r.code) {
 		case TradeResult::kOk:
-			Toast(Format(Tr(l, m_order.side == 0 ? S::kBought : S::kSold), std::to_string(m_order.qty), co.ticker, Credits(l, r.total)));
+			OpenReceipt(r);
 			m_host.Sound("ok");
 			m_order.open = false;
 			SaveDemo();
@@ -267,8 +268,9 @@ namespace Mammon
 		case TradeResult::kNoShares: Toast(Tr(l, S::kErrShares), true); break;
 		case TradeResult::kPending:
 			// the other mod answers later (OnTimer -> TakeTrade)
-			Toast(Format(Tr(l, S::kSent), std::to_string(m_order.qty), co.ticker));
-			m_toastUntil = m_host.NowMs() + 120000;  // stays until the answer replaces it
+			// the other mod answers later (OnTimer -> TakeTrade): the confirmation shows it working
+			(void)co;
+			OpenReceipt(r);
 			m_order.open = false;
 			break;
 		case TradeResult::kOffline: Toast(Tr(l, S::kErrOffline), true); break;
@@ -276,6 +278,52 @@ namespace Mammon
 		case TradeResult::kBadQty: Toast(Tr(l, S::kErrQty), true); break;
 		default: break;
 		}
+	}
+
+	void App::OpenReceipt(const TradeResult& a_r)
+	{
+		const auto& co = m_market->Companies()[std::size_t(m_order.company)];
+		Receipt     rc;
+		rc.open = true;
+		rc.company = m_order.company;
+		rc.side = m_order.side;
+		rc.qty = m_order.qty;
+		rc.ticker = co.ticker;
+		rc.name = co.name;
+		rc.price = m_market->QuoteOf(m_order.company).price;
+		rc.fee = a_r.fee;
+		rc.total = a_r.total;
+		rc.value = m_order.side == 0 ? a_r.total - a_r.fee : a_r.total + a_r.fee;
+		rc.hour = m_market->HourOfDay();
+		rc.minute = m_market->MinuteOfHour();
+		rc.number = 1000 + int(std::fmod(std::floor(m_market->Time() * 60.0) * 7.0 + double(m_order.company) * 13.0, 9000.0));
+		rc.started = m_host.NowMs();
+		if (a_r.code == TradeResult::kOk) {
+			rc.state = 1;
+			rc.resolved = rc.started;
+			rc.cashAfter = m_market->Cash();
+		} else {
+			rc.state = 0;
+			rc.cashAfter = m_order.side == 0 ? m_market->Cash() - a_r.total : m_market->Cash() + a_r.total;
+		}
+		m_receipt = rc;
+	}
+
+	bool App::Animating() const
+	{
+		if (!m_shown) return false;
+		const auto& rc = m_receipt;
+		if (rc.state == 0 && (rc.open || m_tab == kTabDepot)) return true;  // spinner, moving bar, placeholder row
+		if (rc.open && rc.state > 0 && m_host.NowMs() - rc.resolved < 1200) return true;  // the tick / cross drawing in
+		return false;
+	}
+
+	void App::UpdateAnim()
+	{
+		const bool want = Animating();
+		if (want == m_anim) return;
+		m_anim = want;
+		m_host.SetTimer("anim", want ? kAnimMs : 0);
 	}
 
 	bool App::PollMarket()
@@ -295,9 +343,16 @@ namespace Mammon
 			const Lang  l = L();
 			const auto& cs = m_market->Companies();
 			const std::string tk = n.company >= 0 && n.company < int(cs.size()) ? cs[std::size_t(n.company)].ticker : "?";
+			// the confirmation of this order: switch it to executed / not executed
+			auto&      rc = m_receipt;
+			const bool mine = rc.state != 1 && rc.state >= 0 && rc.company == n.company && rc.qty == std::abs(n.qty) && (rc.side == 0) == (n.qty > 0);
+			if (mine) {
+				rc.state = n.result.code == TradeResult::kOk ? 1 : 2;
+				rc.resolved = m_host.NowMs();
+			}
 			switch (n.result.code) {
 			case TradeResult::kOk:
-				Toast(Format(Tr(l, n.qty > 0 ? S::kBought : S::kSold), std::to_string(std::abs(n.qty)), tk, Credits(l, n.result.total)));
+				if (!(mine && rc.open)) Toast(Format(Tr(l, n.qty > 0 ? S::kBought : S::kSold), std::to_string(std::abs(n.qty)), tk, Credits(l, n.result.total)));
 				m_host.Sound("ok");
 				break;
 			case TradeResult::kClosed: Toast(Tr(l, S::kErrClosed), true); break;
@@ -306,6 +361,10 @@ namespace Mammon
 			case TradeResult::kBadQty: Toast(Tr(l, S::kErrQty), true); break;
 			case TradeResult::kOffline: Toast(Tr(l, S::kErrOffline), true); break;
 			default: Toast(Tr(l, S::kErrRejected), true); break;
+			}
+			if (mine && n.result.code != TradeResult::kOk) {
+				rc.failText = m_toast;
+				if (rc.open) m_toast.clear();  // the confirmation says it
 			}
 			changed = true;
 		}
@@ -449,6 +508,13 @@ namespace Mammon
 
 	int App::OnEvent(const Event& a_ev)
 	{
+		const int r = Handle(a_ev);
+		UpdateAnim();
+		return r;
+	}
+
+	int App::Handle(const Event& a_ev)
+	{
 		switch (a_ev.type) {
 		case kOpen:
 			if (!m_loaded) LoadState();
@@ -474,6 +540,10 @@ namespace Mammon
 			return 0;
 		case kTimer:
 			{
+				if (a_ev.target == "anim") {
+					if (m_shown) Show();
+					return 0;
+				}
 				Refresh();
 				const bool news = PollMarket();
 				const int  minute = int(std::floor(m_market->Time() * 60.0));
@@ -502,7 +572,11 @@ namespace Mammon
 			{
 				if (!m_loaded) LoadState();
 				bool used = false;
-				if (m_order.open) used = KeyOrder(a_ev.key);
+				if (m_receipt.open) {
+					// the confirmation: Enter or Back closes it (the order keeps running)
+					if (a_ev.key == kEnter || a_ev.key == kBack) m_receipt.open = false;
+					used = true;
+				} else if (m_order.open) used = KeyOrder(a_ev.key);
 				else if (m_tab == kTabOptions) used = KeyOptions(a_ev.key);
 				else used = KeyBoard(a_ev.key);
 				if (used) {

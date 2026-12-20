@@ -33,6 +33,8 @@ namespace Mammon
 		kWidget,
 		kAppName,
 		kSent, kErrOffline, kErrRejected, kErrQty, kConnecting, kOffline, kWaitMarket, kOfflineText, kLiveNote,
+		kRcTitle, kRcNo, kRcRunning, kRcDone, kRcFailed, kRcSecurity, kRcPrice, kRcTime, kRcVenue, kRcNoteRunning, kRcNoteDone,
+		kRcNoteFailed, kKeyClose, kPendingRow, kRcWaited,
 	};
 
 	struct Lang

@@ -34,17 +34,18 @@ namespace Mammon
 			static const Theme t = [] {
 				Theme x;
 				x.dark = false;
-				x.bgTop = Hex(0xE6EAE8), x.bgBottom = Hex(0xE6EAE8), x.ink = Hex(0x1C2620), x.dim = Hex(0x6B766F), x.faint = Hex(0x8A948E);
+				// dimmed: the phone's screen glows, pure white was too bright in the game
+				x.bgTop = Hex(0xCBD1CD), x.bgBottom = Hex(0xC4CBC7), x.ink = Hex(0x18211B), x.dim = Hex(0x56615A), x.faint = Hex(0x707A74);
 				x.headA = Hex(0x0B8A2C), x.headB = Hex(0x16B544), x.headInk = Hex(0xFFFFFF), x.headDim = Hex(0xD9F7DF);
 				x.cyan = Hex(0x3FD6E6);
-				x.navBg = Hex(0xF4F6F5), x.navInk = Hex(0x5C6862), x.navOnBg = Hex(0x0B8A2C), x.navOnInk = Hex(0xFFFFFF), x.navLine = Hex(0x0B8A2C);
-				x.panel = Hex(0xFBFCFB), x.rowBg = Hex(0xFBFCFB), x.rowEdge = Hex(0xC5CCC8);
+				x.navBg = Hex(0xD9DEDB), x.navInk = Hex(0x4F5B55), x.navOnBg = Hex(0x0B8A2C), x.navOnInk = Hex(0xFFFFFF), x.navLine = Hex(0x0B8A2C);
+				x.panel = Hex(0xDFE4E1), x.rowBg = Hex(0xDFE4E1), x.rowEdge = Hex(0xA9B2AD);
 				x.selBg = Hex(0x0E6B27), x.selInk = Hex(0xFFFFFF), x.selDim = Hex(0xBFE8C8), x.selEdge = Hex(0x3FD6E6), x.focus = Hex(0x16B544);
 				x.accent = Hex(0x16B544), x.accentDark = Hex(0x0B8A2C), x.up = Hex(0x118A35), x.down = Hex(0xC8321E);
 				x.upSel = Hex(0x8FF0A8), x.downSel = Hex(0xFFAB98);
-				x.btnBg = Hex(0xEEF1EF), x.btnInk = Hex(0x0E6B27), x.btnLine = Hex(0xC5CCC8), x.btnOnBg = Hex(0x16B544), x.btnOnInk = Hex(0xFFFFFF);
+				x.btnBg = Hex(0xD3D9D5), x.btnInk = Hex(0x0E6B27), x.btnLine = Hex(0xA9B2AD), x.btnOnBg = Hex(0x16B544), x.btnOnInk = Hex(0xFFFFFF);
 				x.signBg = Hex(0x2C5A22), x.signEdge = Hex(0x6FD07E), x.signInk = Hex(0xE9F5EA), x.signTag = Hex(0x163B10);
-				x.line = Hex(0xC5CCC8), x.shade = Hex(0x0A2A12);
+				x.line = Hex(0xA9B2AD), x.shade = Hex(0x0A2A12);
 				x.shadeA = 0.66f;
 				return x;
 			}();
@@ -230,6 +231,7 @@ namespace Mammon
 		if (tickerOn) DrawTicker(c, t, g);
 		DrawPrompts(c, t, g);
 		if (m_order.open) DrawOrder(c, t, g);
+		if (m_receipt.open) DrawReceipt(c, t, g);
 		Scanlines(c, t);
 		return c.Take();
 	}
@@ -545,8 +547,10 @@ namespace Mammon
 		int yy = y + tileH + g.S(10);
 
 		const auto& hold = m_market->Holdings();
+		const bool  pending = m_receipt.state == 0;
 		if (hold.empty()) {
-			DrawEmpty(c, t, g, x, yy, w, Tr(l, S::kEmptyDepot));
+			if (pending) DrawPendingRow(c, t, g, x, yy + g.S(10), w, g.S(34));
+			else DrawEmpty(c, t, g, x, yy, w, Tr(l, S::kEmptyDepot));
 			return;
 		}
 		// the sectors as one bar
@@ -583,6 +587,11 @@ namespace Mammon
 		yy += g.S(15);
 		const auto rows = Rows();
 		const int  rowH = g.S(34), gap = g.S(3);
+		if (pending) {
+			// the order the market is still working on, above the shares
+			DrawPendingRow(c, t, g, x, yy, w, rowH);
+			yy += rowH + gap;
+		}
 		m_rowsVisible = std::max(1, (y + h - yy + gap) / (rowH + gap));
 		auto& sel = m_sel[std::size_t(m_tab)];
 		auto& first = m_top[std::size_t(m_tab)];
@@ -714,7 +723,9 @@ namespace Mammon
 		const Lang l = L();
 		std::vector<std::pair<std::string, std::string>> p;
 		const std::string ud = "\xE2\x86\x91\xE2\x86\x93", lr = "\xE2\x86\x90\xE2\x86\x92";
-		if (m_order.open) {
+		if (m_receipt.open) {
+			p = { { "Enter", Tr(l, S::kKeyClose) } };
+		} else if (m_order.open) {
 			p = { { lr, Tr(l, m_order.row == 1 ? S::kKeyAmount : S::kKeyChange) }, { ud, Tr(l, S::kKeyRow) }, { "Enter", Tr(l, S::kKeyConfirm) } };
 		} else if (m_tab == kTabOptions) {
 			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, S::kKeyChange) }, { "Back", Tr(l, S::kKeyDone) } };
@@ -758,7 +769,7 @@ namespace Mammon
 		const int w = std::min(g.S(420), g.W - g.S(24));
 		const int hh = g.S(o.side == 2 ? 230 : 372);
 		const int x = (g.W - w) / 2, y = std::max(g.S(6), (g.promptTop - hh) / 2);
-		c.Fill(x, y, w, hh, t.dark ? Hex(0x0F2413) : Hex(0xFBFCFB));
+		c.Fill(x, y, w, hh, t.dark ? Hex(0x0F2413) : t.panel);
 		c.Frame(x - g.S(3), y - g.S(3), w + g.S(6), hh + g.S(6), g.S(3), t.cyan, 0.35f);
 		c.Frame(x, y, w, hh, std::max(1, g.S(2)), t.dark ? t.signEdge : t.accent);
 
@@ -801,7 +812,7 @@ namespace Mammon
 		if (o.side != 2) {
 			// quantity
 			const int qh = g.S(44);
-			c.Fill(ix, yy, iw, qh, t.dark ? Hex(0x17301C) : Hex(0xFFFFFF));
+			c.Fill(ix, yy, iw, qh, t.dark ? Hex(0x17301C) : Hex(0xEAEEEB));
 			c.Frame(ix, yy, iw, qh, std::max(1, g.S(2)), t.dark ? t.signEdge : t.accent);
 			c.Text(ix + g.S(12), yy + g.S(8), "\xE2\x80\xB9", g.F(24), t.dark ? t.up : t.accentDark);
 			c.TextRight(ix + iw - g.S(12), yy + g.S(8), "\xE2\x80\xBA", g.F(24), t.dark ? t.up : t.accentDark);
@@ -861,5 +872,184 @@ namespace Mammon
 		}
 		const std::string note = m_market->Demo() ? Tr(l, S::kDemoNote) : Tr(l, S::kDisclaimer);
 		c.Text(ix, y + hh - g.S(20), c.Fit(note, g.F(9), iw), g.F(9), t.faint);
+	}
+
+	namespace
+	{
+		float Ease(float a_t) { return 1.0f - (1.0f - a_t) * (1.0f - a_t) * (1.0f - a_t); }
+
+		// a ring of dots turning (a_ms: the clock)
+		void Spinner(Canvas& c, float cx, float cy, float r, float dot, int64_t a_ms, Rgb col)
+		{
+			const int   n = 10;
+			const float head = float(a_ms % 1000) / 1000.0f * float(n);
+			for (int i = 0; i < n; ++i) {
+				const float a = -1.5707963f + float(i) * 6.2831853f / float(n);
+				float       behind = head - float(i);
+				while (behind < 0) behind += float(n);
+				const float alpha = std::max(0.15f, 1.0f - behind / float(n) * 1.1f);
+				c.FillCircle(int(cx + std::cos(a) * r), int(cy + std::sin(a) * r), dot * (0.6f + 0.4f * alpha), col, alpha);
+			}
+		}
+
+		// a filled circle growing in, then a tick (or a cross) drawn stroke by stroke; a_t 0 .. 1
+		void Badge(Canvas& c, float cx, float cy, float r, float a_t, bool a_ok, Rgb bg, Rgb fg)
+		{
+			const float grow = Ease(std::clamp(a_t / 0.45f, 0.0f, 1.0f));
+			const float over = a_t < 0.45f ? 1.0f : 1.0f + 0.12f * std::sin(std::clamp((a_t - 0.45f) / 0.3f, 0.0f, 1.0f) * 3.14159f);
+			c.FillCircle(int(cx), int(cy), r * grow * over, bg);
+			const float s = std::clamp((a_t - 0.35f) / 0.5f, 0.0f, 1.0f), w = std::max(2.0f, r * 0.2f);
+			if (s <= 0) return;
+			if (a_ok) {
+				const float ax = cx - r * 0.45f, ay = cy + r * 0.02f, bx = cx - r * 0.12f, by = cy + r * 0.34f, ex = cx + r * 0.48f, ey = cy - r * 0.32f;
+				const float s1 = std::min(1.0f, s / 0.4f), s2 = std::clamp((s - 0.4f) / 0.6f, 0.0f, 1.0f);
+				c.Line(ax, ay, ax + (bx - ax) * s1, ay + (by - ay) * s1, w, fg);
+				if (s2 > 0) c.Line(bx, by, bx + (ex - bx) * s2, by + (ey - by) * s2, w, fg);
+			} else {
+				const float d = r * 0.4f, s1 = std::min(1.0f, s / 0.5f), s2 = std::clamp((s - 0.5f) / 0.5f, 0.0f, 1.0f);
+				c.Line(cx - d, cy - d, cx - d + 2 * d * s1, cy - d + 2 * d * s1, w, fg);
+				if (s2 > 0) c.Line(cx + d, cy - d, cx + d - 2 * d * s2, cy - d + 2 * d * s2, w, fg);
+			}
+		}
+
+		std::string Elapsed(int64_t a_ms)
+		{
+			const int sec = int(std::max<int64_t>(0, a_ms) / 1000);
+			char      buf[16];
+			std::snprintf(buf, sizeof(buf), "%d:%02d", sec / 60, sec % 60);
+			return buf;
+		}
+	}
+
+	void App::DrawPendingRow(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h)
+	{
+		const Lang    l = L();
+		const auto&   rc = m_receipt;
+		const int64_t now = m_host.NowMs();
+		c.Fill(x, y, w, h, t.dark ? t.selBg : t.panel, t.dark ? 0.45f : 1.0f);
+		// a light band sweeping across, like a card being read
+		const float ph = float((now - rc.started) % 1600) / 1600.0f;
+		const float bw = float(w) * 0.22f, bx = float(x) - bw + ph * (float(w) + 2.0f * bw);
+		for (int i = 0; i < 6; ++i) {
+			const float a = 0.10f * (1.0f - std::fabs(float(i) - 2.5f) / 3.0f);
+			const float x0 = std::max(float(x), bx + bw * float(i) / 6.0f), x1 = std::min(float(x + w), bx + bw * float(i + 1) / 6.0f);
+			if (x1 > x0) c.Fill(int(x0), y, int(x1 - x0) + 1, h, t.cyan, a);
+		}
+		c.Frame(x, y, w, h, 1, t.cyan, 0.5f + 0.4f * std::sin(float(now % 1200) / 1200.0f * 6.2831853f));
+		c.Fill(x, y, g.S(4), h, t.cyan);
+		const int ty = y + (h - g.S(16)) / 2;
+		const int tkw = c.Text(x + g.S(12), ty, rc.ticker, g.F(13), t.ink, 1.0f, true);
+		const std::string qty = (rc.side == 0 ? "+" : "\xE2\x88\x92") + std::to_string(rc.qty) + " " + Tr(l, S::kShares);
+		const int qw = c.Text(x + g.S(12) + tkw + g.S(8), ty + g.S(1), qty, g.F(12), t.ink);
+		static const char* const kDots[4] = { "", ".", "..", "..." };
+		const std::string label = std::string(Tr(l, S::kPendingRow)) + kDots[(now / 400) % 4];
+		c.Spaced(x + g.S(12) + tkw + g.S(8) + qw + g.S(12), ty + g.S(3), label, g.F(9), g.F(1.5f), t.dim);
+		c.TextRight(x + w - g.S(34), ty, Elapsed(now - rc.started), g.F(12), t.dim);
+		Spinner(c, float(x + w - g.S(18)), float(y + h / 2), g.F(7), g.F(1.6f), now, t.dark ? t.cyan : t.accentDark);
+	}
+
+	void App::DrawReceipt(Canvas& c, const Theme& t, const Layout& g)
+	{
+		const Lang    l = L();
+		const auto&   rc = m_receipt;
+		const int64_t now = m_host.NowMs();
+		c.Fill(0, 0, g.W, g.H, t.shade, t.shadeA);
+
+		const int rowH = g.S(19);
+		const int w = std::min(g.S(420), g.W - g.S(24));
+		int       hh = g.S(28) + g.S(14) + g.S(46) + g.S(16) + 9 * rowH + g.S(12) + g.S(36) + g.S(46);
+		hh = std::min(hh, g.promptTop - g.S(8));
+		const int x = (g.W - w) / 2, y = std::max(g.S(4), (g.promptTop - hh) / 2);
+		c.Fill(x, y, w, hh, t.dark ? Hex(0x0F2413) : t.panel);
+		c.Frame(x - g.S(3), y - g.S(3), w + g.S(6), hh + g.S(6), g.S(3), t.cyan, 0.35f);
+		c.Frame(x, y, w, hh, std::max(1, g.S(2)), t.dark ? t.signEdge : t.accent);
+		// a faint stripe in the corner, like the kiosk
+		c.FillQuad(float(x + w) - g.F(70), float(y + hh), float(x + w) - g.F(50), float(y + hh), float(x + w), float(y + hh) - g.F(100), float(x + w),
+			float(y + hh) - g.F(62), t.accent, 0.08f);
+
+		// title band
+		const int bandH = g.S(28);
+		c.HGradient(x + 1, y + 1, w - 2, bandH, t.headA, t.headB);
+		const std::string title = std::string(Tr(l, S::kRcTitle)) + " \xC2\xB7 " + Tr(l, rc.side == 0 ? S::kBuy : S::kSell);
+		c.Spaced(x + g.S(16), y + g.S(9), title, g.F(10), g.F(2), Hex(0xFFFFFF));
+		c.TextRight(x + w - g.S(16), y + g.S(7), std::string(Tr(l, S::kRcNo)) + " " + std::to_string(rc.number), g.F(11), Hex(0xFFFFFF));
+
+		const int ix = x + g.S(18), iw = w - g.S(36);
+		int       yy = y + bandH + g.S(14);
+
+		// the status: turning dots while the market works, then a tick or a cross drawing in
+		const float r = g.F(17);
+		const float cx = float(ix) + r, cy = float(yy) + r + g.F(2);
+		const Rgb   okCol = t.dark ? Hex(0x16B544) : Hex(0x118A35), badCol = Hex(0xC8321E);
+		S           status = S::kRcRunning;
+		Rgb         statusCol = t.ink;
+		if (rc.state == 0) {
+			Spinner(c, cx, cy, r * 0.8f, g.F(2.6f), now, t.dark ? t.cyan : t.accentDark);
+		} else {
+			const float at = std::clamp(float(now - rc.resolved) / 900.0f, 0.0f, 1.0f);
+			Badge(c, cx, cy, r, at, rc.state == 1, rc.state == 1 ? okCol : badCol, Hex(0xFFFFFF));
+			status = rc.state == 1 ? S::kRcDone : S::kRcFailed;
+			statusCol = rc.state == 1 ? okCol : badCol;
+		}
+		const int sx = int(cx + r) + g.S(14);
+		c.Spaced(sx, yy + g.S(2), Tr(l, status), g.F(15), g.F(2), statusCol);
+		std::string sub;
+		if (rc.state == 0) {
+			sub = Tr(l, S::kRcWaited);
+			const auto at = sub.find("%s");
+			if (at != std::string::npos) sub.replace(at, 2, Elapsed(now - rc.started));
+		}
+		else if (rc.state == 2) sub = rc.failText;
+		else sub = std::to_string(rc.qty) + " \xC3\x97 " + rc.ticker + " \xC2\xB7 " + Credits(l, rc.total);
+		c.Text(sx, yy + g.S(24), c.Fit(sub, g.F(11), x + w - g.S(18) - sx), g.F(11), t.dim);
+		yy += g.S(46);
+
+		// the bar: a light moving along while it runs, full and coloured when done
+		const int barH = std::max(3, g.S(5));
+		c.Fill(ix, yy, iw, barH, t.dark ? Hex(0x17301C) : Hex(0xC4CBC7));
+		if (rc.state == 0) {
+			const float ph = float((now - rc.started) % 1400) / 1400.0f;
+			const float sw = float(iw) * 0.28f, s0 = float(ix) - sw + ph * (float(iw) + sw);
+			const int   a = std::max(ix, int(s0)), b = std::min(ix + iw, int(s0 + sw));
+			if (b > a) c.Fill(a, yy, b - a, barH, t.dark ? t.cyan : t.accent);
+		} else {
+			const float at = Ease(std::clamp(float(now - rc.resolved) / 500.0f, 0.0f, 1.0f));
+			c.Fill(ix, yy, int(float(iw) * at), barH, rc.state == 1 ? okCol : badCol);
+		}
+		yy += barH + g.S(11);
+
+		// the statement
+		auto row = [&](S label, const std::string& value, bool bold = false) {
+			c.Text(ix, yy, Tr(l, label), g.F(bold ? 14 : 12), bold ? t.ink : t.dim, 1.0f, bold);
+			c.TextRight(ix + iw, yy, value, g.F(bold ? 14 : 12), t.ink, bold);
+			yy += rowH;
+		};
+		row(S::kRcSecurity, c.Fit(rc.name, g.F(12), iw * 3 / 5) + " (" + rc.ticker + ")");
+		row(S::kQuantity, std::to_string(rc.qty) + " " + Tr(l, S::kShares));
+		row(S::kRcPrice, Credits(l, rc.price));
+		row(S::kValue, Credits(l, rc.value));
+		row(S::kFee, (rc.side == 0 ? "+ " : "\xE2\x88\x92 ") + Credits(l, rc.fee));
+		c.Fill(ix, yy - g.S(3), iw, 1, t.line);
+		yy += g.S(3);
+		row(S::kTotal, Credits(l, rc.total), true);
+		row(S::kAfter, Credits(l, rc.cashAfter));
+		row(S::kRcTime, Clock(rc.hour, rc.minute) + " UT");
+		row(S::kRcVenue, m_market->Demo() ? std::string("Demo") : std::string("Settled Systems Stock Exchange"));
+		yy += g.S(6);
+
+		// what happens now
+		const S note = rc.state == 0 ? S::kRcNoteRunning : rc.state == 1 ? S::kRcNoteDone : S::kRcNoteFailed;
+		for (const auto& ln : c.Wrap(Tr(l, note), g.F(10), iw, 3)) {
+			c.Text(ix, yy, ln, g.F(10), t.faint);
+			yy += g.S(13);
+		}
+
+		// close
+		const int bw = std::min(iw, g.S(170)), bh = g.S(30), bx = x + (w - bw) / 2, by = y + hh - bh - g.S(12);
+		c.Fill(bx, by, bw, bh, t.btnOnBg);
+		if (!t.dark) c.Frame(bx - g.S(2), by - g.S(2), bw + g.S(4), bh + g.S(4), std::max(1, g.S(2)), t.cyan);
+		const std::string up = l.en ? "CLOSE" : "SCHLIESSEN";
+		const float fs = g.F(11), sp = g.F(2);
+		c.Spaced(bx + (bw - c.SpacedWidth(up, fs, sp)) / 2, by + (bh - int(fs * 1.2f)) / 2, up, fs, sp, t.btnOnInk);
 	}
 }

@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.2.2";
+	inline constexpr const char* kVersion = "0.3.0";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -90,6 +90,9 @@ namespace Mammon
 		int             Tab() const { return m_tab; }
 		bool            OrderOpen() const { return m_order.open; }
 		bool            InDetail() const { return m_detail; }
+		bool            ReceiptOpen() const { return m_receipt.open; }
+		int             ReceiptState() const { return m_receipt.state; }
+		bool            Animating() const;
 		const std::set<std::string>& Watch() const { return m_watch; }
 
 		// tabs: 0 portfolio, 1 watchlist, 2 all, 3 .. 10 sectors, 11 options
@@ -107,9 +110,22 @@ namespace Mammon
 			int  action = 1;  // 0 cancel, 1 confirm
 		};
 
+		// the order confirmation after Buy / Sell, and the order while the market works on it
+		struct Receipt
+		{
+			bool        open = false;
+			int         company = -1, qty = 0, side = 0;  // side 0 buy, 1 sell
+			std::string ticker, name, failText;
+			double      price = 0, value = 0, fee = 0, total = 0, cashAfter = 0;
+			int         number = 0, hour = 0, minute = 0;
+			int         state = -1;  // -1 none, 0 running, 1 executed, 2 not executed
+			int64_t     started = 0, resolved = 0;
+		};
+
 		struct Layout;
 
 		Lang L() const;
+		int  Handle(const Event& a_ev);
 		void LoadState();
 		void SaveSettings();
 		void SaveDemo();
@@ -128,6 +144,8 @@ namespace Mammon
 		bool KeyBoard(int a_key);
 		bool KeyOrder(int a_key);
 		bool KeyOptions(int a_key);
+		void OpenReceipt(const TradeResult& a_r);
+		void UpdateAnim();  // the fast timer runs while something moves
 		void OpenOrder(int a_company, int a_side);
 		void ExecuteOrder();
 		void ToggleWatch(int a_company);
@@ -141,6 +159,8 @@ namespace Mammon
 		void DrawDepot(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawOptions(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawOrder(Canvas& c, const Theme& t, const Layout& g);
+		void DrawReceipt(Canvas& c, const Theme& t, const Layout& g);
+		void DrawPendingRow(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawTicker(Canvas& c, const Theme& t, const Layout& g);
 		void DrawPrompts(Canvas& c, const Theme& t, const Layout& g);
 		void DrawEmpty(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, const std::string& a_text);
@@ -158,6 +178,8 @@ namespace Mammon
 		int              m_detailRange = 0;
 		int              m_optRow = 0;
 		Order            m_order;
+		Receipt          m_receipt;
+		bool             m_anim = false;
 
 		std::string m_toast;
 		bool        m_toastError = false;
