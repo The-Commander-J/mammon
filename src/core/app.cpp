@@ -245,8 +245,19 @@ namespace Mammon
 			Toast(Format(Tr(L(), S::kWatchOn), n));
 		}
 		SaveDemo();
-		// the watchlist tab lost its row: keep the cursor inside
-		SetTab(m_tab);
+		// the watchlist tab lost its row: keep the cursor inside, and leave the detail of a company no longer listed
+		KeepCursor(a_company);
+	}
+
+	void App::KeepCursor(int a_company)
+	{
+		const auto rows = Rows();
+		auto&      sel = m_sel[std::size_t(m_tab)];
+		sel = std::clamp(sel, 0, std::max(0, int(rows.size()) - 1));
+		if (a_company >= 0)
+			for (int i = 0; i < int(rows.size()); ++i)
+				if (rows[std::size_t(i)] == a_company) sel = i;
+		if (m_detail && (Selected() < 0 || (a_company >= 0 && Selected() != a_company))) m_detail = false;
 	}
 
 	void App::ExecuteOrder()
@@ -266,7 +277,7 @@ namespace Mammon
 			m_order.open = false;
 			SaveDemo();
 			UpdateWidget();
-			SetTab(m_tab);
+			KeepCursor(m_order.company);
 			break;
 		case TradeResult::kClosed: Toast(Tr(l, S::kErrClosed), true); break;
 		case TradeResult::kNoMoney: Toast(Tr(l, S::kErrMoney), true); break;
@@ -504,42 +515,73 @@ namespace Mammon
 		}
 	}
 
+	bool App::DetailButtonOk(int a_btn) const
+	{
+		const int c = Selected();
+		if (c < 0) return false;
+		if (a_btn == 2) return true;
+		if (!m_market->IsOpen()) return false;
+		return a_btn == 0 || m_market->Owned(c) > 0;
+	}
+
 	bool App::KeyBoard(int a_key)
 	{
-		const bool wide = Wide();
+		if (m_detail) return KeyDetail(a_key);
 		switch (a_key) {
 		case kUp: Move(-1); return true;
 		case kDown: Move(1); return true;
 		case kLeft:
-		case kRight:
-			if (m_detail) {
-				m_detailRange = std::clamp(m_detailRange + (a_key == kLeft ? -1 : 1), 0, 2);
-				return true;
-			}
-			SetTab(m_tab + (a_key == kLeft ? -1 : 1));
-			return true;
+		case kRight: SetTab(m_tab + (a_key == kLeft ? -1 : 1)); return true;
 		case kEnter:
 			{
-				const int c = Selected();
-				if (c < 0) return true;
-				if (!wide && !m_detail) {
-					m_detail = true;
-					m_detailRange = m_settings.range;
-					return true;
-				}
-				if (!m_market->IsOpen()) {
-					ToggleWatch(c);
-					return true;
-				}
-				OpenOrder(c, m_tab == kTabDepot ? 1 : 0);
+				// into the detail of the company, on "buy" (on "watch" while the exchange is closed)
+				if (Selected() < 0) return true;
+				m_detail = true;
+				m_detailRange = m_settings.range;
+				m_detailRow = 1;
+				m_detailBtn = DetailButtonOk(0) ? 0 : 2;
 				return true;
 			}
-		case kBack:
-			if (m_detail) {
-				m_detail = false;
+		default: return false;  // Backspace on the list: the phone leaves the app
+		}
+	}
+
+	bool App::KeyDetail(int a_key)
+	{
+		const int c = Selected();
+		if (c < 0) {
+			m_detail = false;
+			return true;
+		}
+		switch (a_key) {
+		case kBack: m_detail = false; return true;
+		case kUp:
+		case kDown: m_detailRow = a_key == kUp ? 0 : 1; return true;
+		case kLeft:
+		case kRight:
+			{
+				const int d = a_key == kLeft ? -1 : 1;
+				if (m_detailRow == 0) {
+					m_detailRange = std::clamp(m_detailRange + d, 0, 2);
+					return true;
+				}
+				// the next button that can be used
+				for (int b = m_detailBtn + d; b >= 0 && b <= 2; b += d)
+					if (DetailButtonOk(b)) {
+						m_detailBtn = b;
+						break;
+					}
 				return true;
 			}
-			return false;
+		case kEnter:
+			if (m_detailRow == 0) {
+				m_detailRow = 1;
+				return true;
+			}
+			if (!DetailButtonOk(m_detailBtn)) m_detailBtn = 2;
+			if (m_detailBtn == 2) ToggleWatch(c);
+			else OpenOrder(c, m_detailBtn);
+			return true;
 		default: return false;
 		}
 	}

@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.4.1";
+	inline constexpr const char* kVersion = "0.4.2";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -91,6 +91,7 @@ namespace Mammon
 		int             Tab() const { return m_tab; }
 		bool            OrderOpen() const { return m_order.open; }
 		bool            InDetail() const { return m_detail; }
+		int             DetailButton() const { return m_detailBtn; }
 		bool            ReceiptOpen() const { return m_receipt.open; }
 		bool            OptionsEntered() const { return m_optEntered; }
 		bool            Loading() const;  // the loading screen of a market in another mod
@@ -143,8 +144,11 @@ namespace Mammon
 		bool             Wide() const;
 		void             SetTab(int a_tab);
 		void             Move(int a_delta);
+		void             KeepCursor(int a_company);  // after the rows changed: stay on a_company if it is still listed
 
 		bool KeyBoard(int a_key);
+		bool KeyDetail(int a_key);
+		bool DetailButtonOk(int a_btn) const;
 		bool KeyOrder(int a_key);
 		bool KeyOptions(int a_key);
 		void OpenReceipt(const TradeResult& a_r);
@@ -181,6 +185,8 @@ namespace Mammon
 		std::vector<int> m_sel = std::vector<int>(kTabCount, 0), m_top = std::vector<int>(kTabCount, 0);
 		bool             m_detail = false;  // narrow screens: the detail page of the selected company
 		int              m_detailRange = 0;
+		int              m_detailRow = 1;  // focus in the detail: 0 range chips, 1 buttons
+		int              m_detailBtn = 0;  // 0 buy, 1 sell, 2 watch
 		int              m_optRow = 0;
 		bool             m_optEntered = false;  // on the options tab: inside the list (else only the tab is chosen)
 		bool             m_cacheSaved = false;

@@ -502,7 +502,8 @@ namespace
 		CHECK(app.Tab() == App::kTabAll);
 		Save(app.Render(), "live_636x566_2_all");
 		k.key = kEnter;
-		app.OnEvent(k);
+		app.OnEvent(k);  // detail, on "buy"
+		app.OnEvent(k);  // order window
 		CHECK(app.OrderOpen());
 		k.key = kDown;
 		app.OnEvent(k);
@@ -523,6 +524,8 @@ namespace
 		k.key = kBack;
 		app.OnEvent(k);  // closes the confirmation, the order runs on
 		CHECK(!app.ReceiptOpen() && app.ReceiptState() == 0);
+		app.OnEvent(k);  // out of the detail
+		CHECK(!app.InDetail());
 		k.key = kLeft;
 		app.OnEvent(k);
 		app.OnEvent(k);
@@ -543,6 +546,7 @@ namespace
 		// a confirmation that is open when the answer comes draws its tick
 		mod.holdTrades = true;
 		k.key = kEnter;
+		app.OnEvent(k);
 		app.OnEvent(k);
 		k.key = kDown;
 		app.OnEvent(k);
@@ -582,10 +586,13 @@ namespace
 		CHECK(host.character.count("watch.ssse") == 1 && host.character["watch.ssse"].rfind("s1", 0) == 0);
 		CHECK(host.character.count("demo") == 0);
 		Save(app.Render(), "live_636x566_3_closed");
-		while (app.Tab() != App::kTabOptions) {
+		k.key = kBack;
+		app.OnEvent(k);
+		for (int i = 0; i < 20 && app.Tab() != App::kTabOptions; ++i) {
 			k.key = kLeft;
 			app.OnEvent(k);
 		}
+		CHECK(app.Tab() == App::kTabOptions);
 		Save(app.Render(), "live_636x566_4_options");
 	}
 
@@ -602,6 +609,12 @@ namespace
 		Key(app, kRight);
 		Key(app, kRight);
 		CHECK(app.Tab() == App::kTabAll);
+		Key(app, kEnter);  // into the detail, on "buy"
+		CHECK(app.InDetail() && app.DetailButton() == 0 && !app.OrderOpen());
+		Save(app.Render(), "demo_636x566_detail_focus");
+		Key(app, kUp);     // range chips
+		Key(app, kRight);  // week
+		Key(app, kDown);   // back to the buttons
 		Key(app, kEnter);
 		CHECK(app.OrderOpen());
 		Key(app, kRight);  // qty 2
@@ -613,20 +626,24 @@ namespace
 		Save(app.Render(), "demo_636x566_receipt");
 		Key(app, kEnter);  // closes the confirmation
 		CHECK(!app.ReceiptOpen());
+		CHECK(app.InDetail());  // still at the company
+		Key(app, kBack);
+		CHECK(!app.InDetail());
 		CHECK(app.GetMarket().Holdings().size() == 1);
 		CHECK(app.GetMarket().Holdings().begin()->second.qty == 3);
 		CHECK(host.character.count("demo") == 1);
 		CHECK(!host.widget.empty());
 
-		// watch the second company through the order window
+		// watch the second company with the "watch" button
 		Key(app, kDown);
 		Key(app, kEnter);
-		Key(app, kUp);     // side row
 		Key(app, kRight);
 		Key(app, kRight);  // watch
-		Key(app, kEnter);  // to the actions
+		CHECK(app.DetailButton() == 2);
 		Key(app, kEnter);
 		CHECK(app.Watch().size() == 1);
+		CHECK(app.InDetail());
+		Key(app, kBack);
 
 		// a new app loads what was saved
 		App app2(host);
@@ -672,7 +689,7 @@ namespace
 
 		// reset
 		Key(app, kLeft);
-		while (app.Tab() != App::kTabOptions) Key(app, kLeft);
+		for (int i = 0; i < 20 && app.Tab() != App::kTabOptions; ++i) Key(app, kLeft);
 		for (int i = 0; i < 8; ++i) Key(app, kDown);
 		Key(app, kEnter);
 		CHECK(host.lastDialog == "reset");
@@ -713,24 +730,25 @@ namespace
 				Key(app, kRight);
 				Key(app, kRight);  // aerospace
 				Save(app.Render(), pre + "2_board");
-				if (w < h) {
-					Key(app, kEnter);
-					Save(app.Render(), pre + "2b_detail");
-				}
+				Key(app, kEnter);
+				Save(app.Render(), pre + "2b_detail");
 				Key(app, kEnter);
 				Key(app, kRight);
 				Key(app, kRight);
 				Save(app.Render(), pre + "3_order");
 				Key(app, kBack);
-				if (w < h) Key(app, kBack);
+				Key(app, kBack);
 				host.hours = 24.0 * 100 + 21.08;
 				Event t;
 				t.type = kTimer;
 				app.OnEvent(t);
 				Key(app, kLeft);  // all
 				for (int i = 0; i < 9; ++i) Key(app, kDown);
+				Key(app, kEnter);  // closed: the focus lands on "watch"
+				CHECK(app.DetailButton() == 2);
 				Save(app.Render(), pre + "4_closed");
-				while (app.Tab() != App::kTabOptions) Key(app, kLeft);
+				Key(app, kBack);
+				for (int i = 0; i < 20 && app.Tab() != App::kTabOptions; ++i) Key(app, kLeft);
 				Key(app, kEnter);
 				Save(app.Render(), pre + "5_options");
 			}

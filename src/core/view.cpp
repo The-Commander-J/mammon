@@ -215,7 +215,7 @@ namespace Mammon
 			c.Fill(cx, cy, cw, ch, t.panel, t.panelA);
 			c.Fill(cx, cy, cw, std::max(2, g.S(4)), Hex(0xC9472F));
 			DrawEmpty(c, t, g, cx, cy + g.S(8), cw, Tr(L(), S::kOfflineText));
-		} else if (m_tab == kTabDepot && g.wide) {
+		} else if (m_tab == kTabDepot && g.wide && !m_detail) {
 			DrawDepot(c, t, g, cx, cy, cw, ch);
 		} else if (m_detail && !g.wide) {
 			DrawDetail(c, t, g, cx, cy, cw, ch);
@@ -424,7 +424,7 @@ namespace Mammon
 		yy += g.S(38);
 
 		// range chips
-		const int range = (!g.wide && m_detail) ? m_detailRange : m_settings.range;
+		const int range = m_detail ? m_detailRange : m_settings.range;
 		const S   names[3] = { S::kRangeDay, S::kRangeWeek, S::kRangeMonth };
 		int       rx = ix;
 		for (int i = 0; i < 3; ++i) {
@@ -437,6 +437,7 @@ namespace Mammon
 				else c.Frame(rx, yy, cw, chH, 1, t.line);
 			}
 			c.Spaced(rx + g.S(8), yy + g.S(4), n, g.F(9), g.F(1), i == range ? (t.dark ? t.ink : Hex(0xFFFFFF)) : t.dim);
+			if (m_detail && m_detailRow == 0 && i == range) c.Frame(rx - g.S(3), yy - g.S(3), cw + g.S(6), chH + g.S(6), std::max(1, g.S(2)), t.cyan);
 			rx += cw - 1;
 		}
 		yy += g.S(24);
@@ -531,16 +532,16 @@ namespace Mammon
 			const int   tw = c.SpacedWidth(text, fs, sp);
 			c.Spaced(bx + (bw - tw) / 2, by + (bh - int(fs * 1.2f)) / 2, text, fs, sp, on ? t.btnOnInk : t.btnInk, off ? 0.4f : 1.0f);
 		};
+		// buy, sell, watch: chosen with Left / Right once Enter brought the focus here
 		const bool watched = m_watch.count(co.key) > 0;
-		if (open) {
-			const int bw = (iw - g.S(8)) / 2;
-			button(ix, bw, Tr(l, S::kBuy), m_tab != kTabDepot, false);
-			button(ix + bw + g.S(8), bw, Tr(l, S::kSell), m_tab == kTabDepot, owned == 0);
-		} else {
-			const int bw = (iw - g.S(12)) / 3;
-			button(ix, bw, Tr(l, S::kBuy), false, true);
-			button(ix + bw + g.S(6), bw, Tr(l, S::kSell), false, true);
-			button(ix + 2 * (bw + g.S(6)), bw, Tr(l, watched ? S::kUnwatch : S::kWatch), true, false);
+		{
+			const int  bw = (iw - g.S(12)) / 3;
+			const bool focus = m_detail && m_detailRow == 1;
+			button(ix, bw, Tr(l, S::kBuy), focus && m_detailBtn == 0, !open);
+			button(ix + bw + g.S(6), bw, Tr(l, S::kSell), focus && m_detailBtn == 1, !open || owned == 0);
+			button(ix + 2 * (bw + g.S(6)), bw, Tr(l, watched ? S::kUnwatch : S::kWatch), focus && m_detailBtn == 2, false);
+		}
+		if (!open) {
 			// when it opens again
 			const double until = m_market->UntilOpen();
 			char         buf[64];
@@ -778,10 +779,13 @@ namespace Mammon
 			p = { { lr, Tr(l, S::kKeyTab) }, { "Enter", Tr(l, S::kKeyOpenOpt) }, { back, backLabel } };
 		} else if (m_tab == kTabOptions) {
 			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, S::kKeyChange) }, { back, backLabel } };
-		} else if (m_detail && !g.wide) {
-			p = { { lr, Tr(l, S::kKeyRange) }, { "Enter", Tr(l, m_market->IsOpen() ? S::kKeyTrade : S::kKeyWatch) }, { back, backLabel } };
+		} else if (m_detail) {
+			const S enter = m_detailRow == 0 ? S::kKeyRow : m_detailBtn == 2 ? S::kKeyWatch : m_detailBtn == 1 ? S::kKeySell : S::kKeyTrade;
+			p = { { lr, Tr(l, m_detailRow == 0 ? S::kKeyRange : S::kKeySelect) }, { ud, Tr(l, S::kKeyRow) } };
+			if (m_detailRow == 1) p.push_back({ "Enter", Tr(l, enter) });
+			p.push_back({ back, backLabel });
 		} else {
-			const S enter = !g.wide ? S::kKeyOpen : !m_market->IsOpen() ? S::kKeyWatch : m_tab == kTabDepot ? S::kKeySell : S::kKeyTrade;
+			const S enter = S::kKeyOpen;
 			p = { { ud, Tr(l, S::kKeySelect) }, { lr, Tr(l, m_tab >= kTabFirstSector ? S::kKeySector : S::kKeyTab) }, { "Enter", Tr(l, enter) }, { back, backLabel } };
 		}
 		// framed key caps and labels, right-aligned, a rule above (the phone's style)
