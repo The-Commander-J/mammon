@@ -180,6 +180,7 @@ namespace Mammon
 		SsseSnapshot s;
 		if (!ParseSnapshot(a_lines, s)) {
 			// the mod is still starting (or busy): keep what we had, but say so if there never was anything
+			if (m_have) return;
 			m_failed = true;
 			m_changed = true;
 			return;
@@ -282,6 +283,14 @@ namespace Mammon
 		for (auto it = m_askedSeries.begin(); it != m_askedSeries.end();) it = a_nowMs - it->second > kTimeoutMs ? m_askedSeries.erase(it) : std::next(it);
 		if (m_pending.on && a_nowMs - m_pending.at > kTimeoutMs * 2) OnTrade(m_pending.stable, m_pending.qty, 0);
 
+		// While an order waits, ask nothing else: the mod's market runs one call at a time, and the order should not
+		// wait behind curves and snapshots.
+		if (m_pending.on) {
+			const bool changed = m_changed;
+			m_changed = false;
+			return changed;
+		}
+
 		// a new snapshot every few seconds (the mod's own page does the same), at once after a trade
 		if (!m_askedSnap.on && (m_lastSnap < 0 || m_snapSoon || a_nowMs - m_lastSnap >= kRefreshMs)) {
 			m_snapSoon = false;
@@ -298,17 +307,18 @@ namespace Mammon
 
 		if (m_have) {
 			// names: a few at a time
-			int budget = 8 - int(m_askedNames.size());
-			for (const auto& r : m_snap.rows) {
+			int budget = 4 - int(m_askedNames.size());
+			for (std::size_t i = 0; i < m_snap.rows.size(); ++i) {
+				const auto& r = m_snap.rows[i];
 				if (budget <= 0) break;
 				if (m_names.count(r.stable) || m_askedNames.count(r.stable)) continue;
-				if (m_bridge->AskName(r.stable)) {
-					m_askedNames[r.stable] = a_nowMs;
-					--budget;
-				}
+				// asked or not: wait before the next try, so a refused call is not repeated every tick
+				m_askedNames[r.stable] = a_nowMs;
+				--budget;
+				m_bridge->AskName(int(i), r.stable);
 			}
 			// curves: what the screen wanted first, then the rows on the screen
-			int seriesBudget = 4 - int(m_askedSeries.size());
+			int seriesBudget = 2 - int(m_askedSeries.size());
 			auto wanted = std::move(m_wanted);
 			m_wanted.clear();
 			for (const auto& [c, range] : wanted) {

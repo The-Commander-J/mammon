@@ -55,7 +55,7 @@ namespace Mammon
 		virtual ~SsseBridge() = default;
 		// each returns false when the game did not take the call; the answer comes later through Drain
 		virtual bool AskSnapshot() = 0;
-		virtual bool AskName(int a_stable) = 0;
+		virtual bool AskName(int a_index, int a_stable) = 0;
 		virtual bool AskHistory(int a_index, int a_stable, History a_kind, int a_count) = 0;
 		virtual bool AskTrade(int a_index, int a_stable, int a_qty) = 0;  // a_qty > 0 buys
 		// hands the answers that came in to the market (SsseMarket::On...)
@@ -65,7 +65,7 @@ namespace Mammon
 	class SsseMarket : public Market
 	{
 	public:
-		static constexpr int64_t kRefreshMs = 10000;  // a new snapshot this often while the app is open
+		static constexpr int64_t kRefreshMs = 15000;  // a new snapshot this often while the app is open
 		static constexpr int64_t kTimeoutMs = 15000;  // an answer that did not come by then is given up
 
 		explicit SsseMarket(std::unique_ptr<SsseBridge> a_bridge);

@@ -257,7 +257,7 @@ namespace
 			if (mod.answerSnapshots) queue.push_back([s = mod.Snapshot()](SsseMarket& m) { m.OnSnapshot(s); });
 			return true;
 		}
-		bool AskName(int a_stable) override
+		bool AskName(int, int a_stable) override
 		{
 			++mod.namesAsked;
 			const std::string n = mod.names[std::size_t(a_stable - 100)];

@@ -17,6 +17,7 @@
 #include "RE/T/TESDataHandler.h"
 #include "RE/T/TESFile.h"
 #include "RE/T/TESForm.h"
+#include "RE/T/TESObjectMISC.h"
 #include "RE/V/Variable.h"
 #include "RE/V/VirtualMachine.h"
 
@@ -24,6 +25,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -33,7 +36,6 @@ namespace
 	constexpr const char*   kPluginFile = "x2357ssse.esm";
 	constexpr std::uint32_t kQuestLocalId = 0x833;
 	constexpr const char*   kMarketScript = "X2357SSSE_Market";
-	constexpr const char*   kPhoneScript = "X2357SSSE_Phone";
 	constexpr std::size_t   kFormTypeOffset = 0x2E;  // TESForm::formType (see the reader app)
 
 	using Args = RE::BSTThreadScrapFunction<bool(RE::BSScrapArray<RE::BSScript::Variable>&)>;
@@ -87,6 +89,7 @@ namespace
 		void CallQueued() override {}
 		void CallCanceled() override
 		{
+			REX::WARN("SSSE: a call was canceled by the game");
 			// no answer will come: say so, with an empty one
 			if (m_inbox && m_handler) m_inbox->Push(m_handler(RE::BSScript::Variable{}));
 			m_handler = nullptr;
@@ -108,6 +111,26 @@ namespace
 		std::shared_ptr<Inbox> m_inbox;
 		Handler                m_handler;
 	};
+
+	// the name of a company form the market hands out (GetCompany): its display name, else its editor id without
+	// the mod's prefix
+	std::string CompanyName(const RE::BSScript::Variable& a_var)
+	{
+		if (!a_var.is<RE::BSScript::Object>()) return {};
+		const auto obj = RE::BSScript::get<RE::BSScript::Object>(a_var);
+		if (!obj) return {};
+		// a form's script handle carries its form id in the low 32 bits
+		const auto form = RE::TESForm::LookupByID(std::uint32_t(obj->handle & 0xFFFFFFFFull));
+		if (!form) return {};
+		if (const auto misc = form->As<RE::TESObjectMISC>()) {
+			const char* n = static_cast<const RE::TESFullName*>(misc)->GetFullName();
+			if (n && *n) return n;
+		}
+		std::string e = form->GetFormEditorID() ? form->GetFormEditorID() : "";
+		constexpr std::string_view kPrefix = "X2357SSSE_Co_";
+		if (e.rfind(kPrefix, 0) == 0) e = e.substr(kPrefix.size());
+		return e;
+	}
 
 	std::uint8_t FormTypeOf(const RE::TESForm* a_form) { return a_form ? reinterpret_cast<const std::uint8_t*>(a_form)[kFormTypeOffset] : 0; }
 
@@ -162,19 +185,29 @@ namespace
 			};
 			return Call(kMarketScript, "GetDisplaySnapshot", args, [](const RE::BSScript::Variable& v) -> Answer {
 				auto lines = Strings(v);
+				static int logged = 0;
+				if (logged < 2) {
+					++logged;
+					REX::INFO("SSSE: snapshot with {} lines", lines.size());
+				}
 				return [lines = std::move(lines)](Mammon::SsseMarket& m) { m.OnSnapshot(lines); };
 			});
 		}
 
-		bool AskName(int a_stable) override
+		bool AskName(int a_index, int a_stable) override
 		{
-			const Args args = [a_stable](RE::BSScrapArray<RE::BSScript::Variable>& a) {
+			const Args args = [a_index](RE::BSScrapArray<RE::BSScript::Variable>& a) {
 				a.resize(1);
-				a[0] = std::int32_t(a_stable);
+				a[0] = std::int32_t(a_index);
 				return true;
 			};
-			return Call(kPhoneScript, "NameFor", args, [a_stable](const RE::BSScript::Variable& v) -> Answer {
-				std::string name = v.is<RE::BSFixedString>() ? std::string(RE::BSScript::get<RE::BSFixedString>(v).c_str()) : std::string();
+			return Call(kMarketScript, "GetCompany", args, [a_stable](const RE::BSScript::Variable& v) -> Answer {
+				std::string name = CompanyName(v);
+				static int logged = 0;
+				if (logged < 3) {
+					++logged;
+					REX::INFO("SSSE: company {} is \"{}\"", a_stable, name);
+				}
 				return [a_stable, name = std::move(name)](Mammon::SsseMarket& m) { m.OnName(a_stable, name); };
 			});
 		}
@@ -209,7 +242,7 @@ namespace
 			REX::INFO("SSSE: {} {} x company {} (stable {})", a_qty > 0 ? "Buy" : "Sell", qty, a_index, a_stable);
 			return Call(kMarketScript, a_qty > 0 ? "Buy" : "Sell", args, [a_stable, a_qty](const RE::BSScript::Variable& v) -> Answer {
 				const int code = v.is<std::int32_t>() ? int(RE::BSScript::get<std::int32_t>(v)) : 0;
-				REX::INFO("SSSE: trade answer {}", code);
+				REX::INFO("SSSE: trade answer {}{}", code, v.is<std::int32_t>() ? "" : " (no number: canceled or failed)");
 				return [a_stable, a_qty, code](Mammon::SsseMarket& m) { m.OnTrade(a_stable, a_qty, code); };
 			});
 		}
@@ -234,26 +267,28 @@ namespace
 				auto&      policy = vm->GetObjectHandlePolicy();
 				const auto handle = policy.GetHandleForObject(FormTypeOf(m_quest), m_quest);
 				if (handle == policy.EmptyHandle()) {
-					if (!m_warned) REX::WARN("SSSE: the market quest has no script handle yet");
-					m_warned = true;
+					Warn("handle", "SSSE: the market quest has no script handle yet");
 					return false;
 				}
 				const RE::BSFixedString                                  script(a_script), function(a_function);
 				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb(new Callback(m_inbox, std::move(a_handler)));
 				const bool ok = vm->DispatchMethodCall(handle, script, function, a_args, cb, 0);
-				if (!ok && !m_warned) {
-					REX::WARN("SSSE: {}.{}() was refused", a_script, a_function);
-					m_warned = true;
-				}
+				if (!ok) Warn(a_function, std::string("SSSE: ") + a_script + "." + a_function + "() was refused");
+				else if (m_first.insert(a_function).second) REX::INFO("SSSE: first {}.{}() sent", a_script, a_function);
 				return ok;
 			} catch (...) {
 				return false;
 			}
 		}
 
+		void Warn(const std::string& a_key, const std::string& a_text)
+		{
+			if (m_warned.insert(a_key).second) REX::WARN("{}", a_text);
+		}
+
 		RE::TESForm*           m_quest;
 		std::shared_ptr<Inbox> m_inbox;
-		bool                   m_warned = false;
+		std::set<std::string>  m_warned, m_first;
 	};
 }
 
