@@ -2,7 +2,7 @@
 includes("lib/commonlibsf")
 
 set_project("Mammon")
-set_version("0.5.0")
+set_version("0.5.1")
 set_languages("c++23")
 set_warnings("allextra")
 

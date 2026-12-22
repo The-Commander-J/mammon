@@ -469,31 +469,45 @@ namespace Mammon
 			for (const S n : { S::kRangeDay, S::kRangeWeek, S::kRangeMonth }) chipsW += c.SpacedWidth(Tr(l, n), g.F(9), g.F(1)) + g.S(16);
 			// three ways to place it beside the text: by label and name only, also by the price, also by the chips;
 			// the one that lets the logo be largest wins (wide logos stay up by the name, tall ones reach down)
-			const int nameW = std::max(c.TextWidth(co.name, g.F(18)), c.SpacedWidth(lbl, g.F(9), g.F(2)));
+			// three ways to place it beside the text: by label and name, also by the price, also by the chips;
+			// the one that lets the logo be largest wins (wide logos stay up by the name, tall ones reach down).
+			// Only the name counts in the top band: the small label above it makes room instead (cut with "…").
+			const int nameW = c.TextWidth(co.name, g.F(18));
 			const int bandW[3] = { nameW, std::max(nameW, priceW), std::max({ nameW, priceW, chipsW }) };
 			const int bandH[3] = { g.S(40), g.S(74), g.S(93) };
 			float     k = 0;
 			int       boxH = bandH[0];
 			for (int b = 0; b < 3; ++b) {
-				const int   boxW = std::min(iw - bandW[b] - g.S(16), iw * 60 / 100);
+				const int   boxW = iw - bandW[b] - g.S(16);
 				const float kb = std::min({ float(boxW) / float(pic->w), float(bandH[b]) / float(pic->h), g.F(2.0f) });
 				if (kb > k) k = kb, boxH = bandH[b];
 			}
-			// a fourth: a wide logo that stays small beside the text gets a row of its own above it
-			const float kTop = std::min({ float(iw) * 0.95f / float(pic->w), g.F(36) / float(pic->h), g.F(2.0f) });
-			if (kTop > k * 1.2f) {
-				lw = int(float(pic->w) * kTop), lh = int(float(pic->h) * kTop);
-				ly = y + g.S(10);
-				yy = ly + lh + g.S(8);
-			} else {
-				lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
-				ly = y + g.S(12) + (boxH - lh) / 2;
-			}
+			lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
+			ly = y + g.S(12) + (boxH - lh) / 2;
 			if (lw < g.S(36) && lh < g.S(30)) lw = lh = 0;
 			if (lw > 0) {
 				const int lx = ix + iw - lw;
 				if (color) c.Picture(*color, lx, ly, lw, lh, t.dark ? Canvas::kScreen : Canvas::kMultiply);
 				else c.Mask(pic->mask, pic->w, pic->h, lx, ly, lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
+			}
+		}
+		{
+			// the label gives way to a logo beside it
+			int lblW = iw;
+			if (lw > 0 && ly < yy + g.S(12)) lblW = iw - lw - g.S(12);
+			if (c.SpacedWidth(lbl, g.F(9), g.F(2)) > lblW) {
+				// first without the ticker (it is in the list too), then cut
+				lbl = SectorName(l, co.sector, m_market->SectorScheme());
+				Upper(lbl);
+			}
+			while (lbl.size() > 1 && c.SpacedWidth(lbl, g.F(9), g.F(2)) > lblW) {
+				lbl.pop_back();
+				while (!lbl.empty() && (static_cast<unsigned char>(lbl.back()) & 0xC0) == 0x80) lbl.pop_back();
+				if (!lbl.empty() && (static_cast<unsigned char>(lbl.back()) & 0x80)) lbl.pop_back();
+				if (c.SpacedWidth(lbl + "\xE2\x80\xA6", g.F(9), g.F(2)) <= lblW) {
+					lbl += "\xE2\x80\xA6";
+					break;
+				}
 			}
 		}
 		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);
