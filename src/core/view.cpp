@@ -3,10 +3,14 @@
 // kiosk) and dark ("Dark Mode", like the ATM signs). All sizes come from the 636 x 566 design, scaled to the canvas.
 
 #include "core/app.h"
+#include "core/brand_logos.h"
 #include "core/logo_data.h"
 #include "core/util.h"
 
 #include <algorithm>
+#include <cctype>
+#include <map>
+#include <string_view>
 #include <cmath>
 #include <cstdio>
 
@@ -85,6 +89,39 @@ namespace Mammon
 				return m;
 			}();
 			return mask;
+		}
+
+		// the company's logo as an ink mask, or nullptr when there is none (see brand_logos.h)
+		const std::vector<uint8_t>* BrandMask(const std::string& a_company)
+		{
+			const auto key = [](std::string_view a_s) {
+				std::string k;
+				for (const char ch : a_s)
+					if (std::isalnum(static_cast<unsigned char>(ch))) k += char(std::tolower(static_cast<unsigned char>(ch)));
+				return k;
+			};
+			static std::map<std::string, int>                  found;
+			static std::vector<std::vector<uint8_t>>           masks(std::size(kBrandLogos));
+			const std::string                                  name = key(a_company);
+			auto                                               it = found.find(name);
+			if (it == found.end()) {
+				int best = -1;
+				std::size_t bestLen = 0;
+				for (std::size_t i = 0; i < std::size(kBrandLogos); ++i) {
+					const std::string k = key(kBrandLogos[i].name);
+					if (!k.empty() && name.starts_with(k) && k.size() > bestLen) best = int(i), bestLen = k.size();
+				}
+				it = found.emplace(name, best).first;
+			}
+			if (it->second < 0) return nullptr;
+			auto& m = masks[std::size_t(it->second)];
+			if (m.empty()) {
+				const auto& b = kBrandLogos[std::size_t(it->second)];
+				m.reserve(std::size_t(kBrandW) * std::size_t(kBrandH));
+				for (std::size_t i = 0; i + 1 < b.size; i += 2) m.insert(m.end(), b.runs[i + 1], b.runs[i]);
+				m.resize(std::size_t(kBrandW) * std::size_t(kBrandH), 0);
+			}
+			return &m;
 		}
 
 		// a five-pointed star
@@ -410,11 +447,19 @@ namespace Mammon
 		const int   ix = x + g.S(14), iw = w - g.S(28);
 		int         yy = y + g.S(12);
 
+		// the company's logo, top right: multiplied onto the panel (white parts vanish, black becomes ink)
+		int logoW = 0;
+		if (const auto* mask = BrandMask(co.name)) {
+			const int lh = g.S(60), lw = lh * kBrandW / kBrandH;
+			logoW = lw + g.S(10);
+			c.Mask(mask->data(), kBrandW, kBrandH, x + w - g.S(12) - lw, y + g.S(14), lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
+		}
+
 		std::string lbl = std::string(SectorName(l, co.sector, m_market->SectorScheme())) + " \xC2\xB7 " + co.ticker;
 		Upper(lbl);
 		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);
 		yy += g.S(13);
-		c.Text(ix, yy, c.Fit(co.name, g.F(18), iw), g.F(18), t.ink);
+		c.Text(ix, yy, c.Fit(co.name, g.F(18), iw - logoW), g.F(18), t.ink);
 		yy += g.S(25);
 		const bool  rising = q.Change() >= 0;
 		const int   pw = c.Text(ix, yy, Credits(l, q.price), g.F(26), t.ink);
