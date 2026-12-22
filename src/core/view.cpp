@@ -468,10 +468,19 @@ namespace Mammon
 			                   c.TextWidth(Signed(l, q.Change()) + " (" + Pct(l, q.ChangePct()) + ")", g.F(12));
 			int chipsW = 0;  // the Day / Week / Month chips below: the logo may reach down beside them
 			for (const S n : { S::kRangeDay, S::kRangeWeek, S::kRangeMonth }) chipsW += c.SpacedWidth(Tr(l, n), g.F(9), g.F(1)) + g.S(16);
-			const int   textW = std::max({ c.TextWidth(co.name, g.F(18)), priceW, c.SpacedWidth(lbl, g.F(9), g.F(2)), chipsW });
-			const int   boxW = std::min(iw - textW - g.S(16), iw * 45 / 100), boxH = g.S(93);
-			const float k = std::min({ float(boxW) / float(pic->w), float(boxH) / float(pic->h), g.F(1.6f) });
-			const int   lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
+			// three ways to place it: beside label and name only, also beside the price, also beside the chips;
+			// the one that lets the logo be largest wins (wide logos stay up by the name, tall ones reach down)
+			const int nameW = std::max(c.TextWidth(co.name, g.F(18)), c.SpacedWidth(lbl, g.F(9), g.F(2)));
+			const int bandW[3] = { nameW, std::max(nameW, priceW), std::max({ nameW, priceW, chipsW }) };
+			const int bandH[3] = { g.S(40), g.S(74), g.S(93) };
+			float     k = 0;
+			int       boxH = bandH[0];
+			for (int b = 0; b < 3; ++b) {
+				const int   boxW = std::min(iw - bandW[b] - g.S(16), iw * 60 / 100);
+				const float kb = std::min({ float(boxW) / float(pic->w), float(bandH[b]) / float(pic->h), g.F(2.0f) });
+				if (kb > k) k = kb, boxH = bandH[b];
+			}
+			const int lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
 			if (lw >= g.S(36) || lh >= g.S(30))
 			{
 				const int lx = ix + iw - lw, ly = y + g.S(12) + (boxH - lh) / 2;
