@@ -68,8 +68,10 @@ namespace Mammon
 		void AreaUnder(const std::vector<std::pair<float, float>>& a_pts, int a_bottom, Rgb a_c, float a_alpha);
 		// a coverage mask (one byte a pixel, a_mw x a_mh) scaled to a_w x a_h at x, y in colour a_c
 		void Mask(const uint8_t* a_mask, int a_mw, int a_mh, int x, int y, int a_w, int a_h, Rgb a_c, float a_alpha = 1.0f);
-		// a picture scaled to a_w x a_h at x, y; a_multiply: its colours multiply what is below (white vanishes)
-		void Picture(const Image& a_im, int x, int y, int a_w, int a_h, bool a_multiply, float a_alpha = 1.0f);
+		// how a picture meets what is below: laid on, multiplied (white vanishes) or screened (black vanishes)
+		enum Blending { kNormal, kMultiply, kScreen };
+		// a picture scaled to a_w x a_h at x, y
+		void Picture(const Image& a_im, int x, int y, int a_w, int a_h, Blending a_mix, float a_alpha = 1.0f);
 
 	private:
 		void Blend(int x, int y, Rgb c, float a);

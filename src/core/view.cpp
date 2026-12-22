@@ -454,19 +454,20 @@ namespace Mammon
 
 		std::string lbl = std::string(SectorName(l, co.sector, m_market->SectorScheme())) + " \xC2\xB7 " + co.ticker;
 		Upper(lbl);
-		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);
-		yy += g.S(13);
-		// the company's logo, top right, as large as the space beside the name and the price allows:
-		// multiplied onto the panel (white and clear parts vanish, black becomes ink). The name is never cut for it.
+
+		// the company's logo, top right, as large as the space beside the label, name and price allows.
+		// Colour logos are multiplied onto the panel in the standard look (white vanishes) and screened in the dark
+		// look (black vanishes); mono logos are drawn in the text colour. The name is never cut for it.
 		const Image* color = m_settings.colorLogos ? BrandColor(co.name, t.dark) : nullptr;
 		auto         pic = BrandMask(co.name, t.dark);
 		if (color) pic = BrandPic{ nullptr, color->w, color->h };
+		int lw = 0, lh = 0, ly = 0;
 		if (pic) {
-			const int   priceW = c.TextWidth(Credits(l, q.price), g.F(26)) + g.S(20) +
+			const int priceW = c.TextWidth(Credits(l, q.price), g.F(26)) + g.S(20) +
 			                   c.TextWidth(Signed(l, q.Change()) + " (" + Pct(l, q.ChangePct()) + ")", g.F(12));
 			int chipsW = 0;  // the Day / Week / Month chips below: the logo may reach down beside them
 			for (const S n : { S::kRangeDay, S::kRangeWeek, S::kRangeMonth }) chipsW += c.SpacedWidth(Tr(l, n), g.F(9), g.F(1)) + g.S(16);
-			// three ways to place it: beside label and name only, also beside the price, also beside the chips;
+			// three ways to place it beside the text: by label and name only, also by the price, also by the chips;
 			// the one that lets the logo be largest wins (wide logos stay up by the name, tall ones reach down)
 			const int nameW = std::max(c.TextWidth(co.name, g.F(18)), c.SpacedWidth(lbl, g.F(9), g.F(2)));
 			const int bandW[3] = { nameW, std::max(nameW, priceW), std::max({ nameW, priceW, chipsW }) };
@@ -478,15 +479,25 @@ namespace Mammon
 				const float kb = std::min({ float(boxW) / float(pic->w), float(bandH[b]) / float(pic->h), g.F(2.0f) });
 				if (kb > k) k = kb, boxH = bandH[b];
 			}
-			const int lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
-			if (lw >= g.S(36) || lh >= g.S(30))
-			{
-				const int lx = ix + iw - lw, ly = y + g.S(12) + (boxH - lh) / 2;
-				// colour: multiplied in the standard look (white vanishes), laid on as it is in the dark look
-				if (color) c.Picture(*color, lx, ly, lw, lh, !t.dark);
+			// a fourth: a wide logo that stays small beside the text gets a row of its own above it
+			const float kTop = std::min({ float(iw) * 0.95f / float(pic->w), g.F(36) / float(pic->h), g.F(2.0f) });
+			if (kTop > k * 1.2f) {
+				lw = int(float(pic->w) * kTop), lh = int(float(pic->h) * kTop);
+				ly = y + g.S(10);
+				yy = ly + lh + g.S(8);
+			} else {
+				lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
+				ly = y + g.S(12) + (boxH - lh) / 2;
+			}
+			if (lw < g.S(36) && lh < g.S(30)) lw = lh = 0;
+			if (lw > 0) {
+				const int lx = ix + iw - lw;
+				if (color) c.Picture(*color, lx, ly, lw, lh, t.dark ? Canvas::kScreen : Canvas::kMultiply);
 				else c.Mask(pic->mask, pic->w, pic->h, lx, ly, lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
 			}
 		}
+		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);
+		yy += g.S(13);
 		c.Text(ix, yy, c.Fit(co.name, g.F(18), iw), g.F(18), t.ink);
 		yy += g.S(25);
 		const bool  rising = q.Change() >= 0;

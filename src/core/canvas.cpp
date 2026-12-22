@@ -436,7 +436,7 @@ namespace Mammon
 		}
 	}
 
-	void Canvas::Picture(const Image& im, int x, int y, int w, int h, bool mul, float a)
+	void Canvas::Picture(const Image& im, int x, int y, int w, int h, Blending mix, float a)
 	{
 		if (im.Empty() || w <= 0 || h <= 0) return;
 		const float sx = float(im.w) / float(w), sy = float(im.h) / float(h);
@@ -462,10 +462,11 @@ namespace Mammon
 				}
 				if (area <= 0 || cov <= 0) continue;
 				Rgb c{ uint8_t(std::lround(r / cov)), uint8_t(std::lround(g / cov)), uint8_t(std::lround(b / cov)) };
-				if (mul) {
-					const uint8_t* d = &m_img.rgba[(std::size_t(py) * std::size_t(m_img.w) + std::size_t(px)) * 4];
-					c = { uint8_t(int(d[0]) * c.r / 255), uint8_t(int(d[1]) * c.g / 255), uint8_t(int(d[2]) * c.b / 255) };
-				}
+				const uint8_t* d = &m_img.rgba[(std::size_t(py) * std::size_t(m_img.w) + std::size_t(px)) * 4];
+				if (mix == kMultiply) c = { uint8_t(int(d[0]) * c.r / 255), uint8_t(int(d[1]) * c.g / 255), uint8_t(int(d[2]) * c.b / 255) };
+				else if (mix == kScreen)
+					c = { uint8_t(255 - (255 - int(d[0])) * (255 - c.r) / 255), uint8_t(255 - (255 - int(d[1])) * (255 - c.g) / 255),
+						uint8_t(255 - (255 - int(d[2])) * (255 - c.b) / 255) };
 				Blend(px, py, c, a * cov / area);
 			}
 		}
