@@ -227,9 +227,10 @@ namespace
 			return Call(kMarketScript, fn, args, [a_stable, a_kind, a_count](const RE::BSScript::Variable& v) -> Answer {
 				auto       values = Floats(v);
 				static int logged = 0;
-				if (logged < 6) {
+				if (logged < 12) {
 					++logged;
-					REX::INFO("SSSE: chart of company {} ({}) with {} numbers", a_stable, a_kind == History::kIntraday ? "day" : "sessions", values.size());
+					if (a_kind == History::kIntraday) REX::INFO("SSSE: day chart of company {} with {} numbers", a_stable, values.size());
+					else REX::INFO("SSSE: {} sessions of company {} asked, {} came", a_count, a_stable, values.size() / 4);
 				}
 				return [a_stable, a_kind, a_count, values = std::move(values)](Mammon::SsseMarket& m) { m.OnHistory(a_stable, a_kind, a_count, values); };
 			});

@@ -90,6 +90,9 @@ namespace Mammon
 				m_market = std::move(live);
 				m_host.Log("live market found: prices and portfolio come from it");
 				if (m_host.StoreGet(false, kKeyCacheLive, v)) m_market->LoadCache(v);
+				// the charts already walked, for the character played (each market keeps its own)
+				m_market->SetStore([this](const std::string& k, std::string& o) { return m_host.StoreGet(true, k, o); },
+					[this](const std::string& k, const std::string& o) { m_host.StoreSet(true, k, &o); });
 				m_cacheSaved = m_market->Loaded();
 			}
 		const bool demo = m_market->Demo();

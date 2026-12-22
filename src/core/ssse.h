@@ -16,6 +16,7 @@
 #include "core/market.h"
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -82,6 +83,7 @@ namespace Mammon
 		// the first prices: after loading, the mod's market can be busy for minutes; offline only after this long
 		static constexpr int64_t kFirstTimeoutMs = 300000;
 		static constexpr int64_t kTradeTimeoutMs = 120000;  // the mod's Buy / Sell can take a minute
+		static constexpr int64_t kQuietMs = 5000;  // charts for later are asked only after this long without any call
 
 		explicit SsseMarket(std::unique_ptr<SsseBridge> a_bridge);
 
@@ -112,6 +114,7 @@ namespace Mammon
 		void        SetActive(bool a_on) override { m_active = a_on; }
 		std::string Cache() const override;
 		void        LoadCache(const std::string& a_text) override;
+		void        SetStore(StoreGetFn a_get, StoreSetFn a_set) override { m_storeGet = std::move(a_get); m_storeSet = std::move(a_set); }
 		std::vector<Candle> Candles(int a_company, Range a_range) const override;
 
 		const std::vector<Company>& Companies() const override { return m_companies; }
@@ -140,6 +143,7 @@ namespace Mammon
 
 		// for the tests
 		const SsseSnapshot& Snapshot() const { return m_snap; }
+		int                 BooksLoaded() const { return m_booksLoaded; }
 
 	private:
 		struct Series
@@ -162,6 +166,21 @@ namespace Mammon
 		static std::string SeriesId(int a_stable, SsseBridge::History a_kind, int a_count);
 		void        AskHistory(int a_company, SsseBridge::History a_kind, int a_count, int64_t a_now, int& a_budget);
 
+		// the finished sessions of each company, kept for the character played: a past session never changes, so a
+		// chart once walked needs only the sessions since
+		struct Book
+		{
+			std::map<int, Candle> candles;          // by session
+			int                   first = -1000000;  // the first session the company traded (when known)
+		};
+		int  Session() const { return int(M(5)); }
+		void LoadBooks();
+		void SaveBooks(int a_most);
+		int  Missing(int a_company, int a_sessions) const;  // the oldest finished session a chart lacks, or -1
+		bool CandlesReady(int a_company, int a_sessions) const;
+		void AskCandles(int a_company, int a_sessions, int64_t a_now, int& a_budget);
+		void OnCandles(int a_stable, int a_count, const std::vector<double>& a_values);
+
 		std::unique_ptr<SsseBridge> m_bridge;
 		SsseSnapshot                m_snap;
 		bool                        m_have = false;    // a snapshot came
@@ -180,6 +199,23 @@ namespace Mammon
 		std::map<int, int64_t>       m_askedNames;
 		std::map<std::string, int64_t> m_askedSeries;
 		mutable std::vector<std::pair<int, int>> m_wanted;  // (company, range) the screen drew without data
+
+		std::map<int, Book> m_books;  // by stable id
+		struct AskedCandles
+		{
+			int64_t at = 0;
+			int     count = 0, session = 0;
+		};
+		std::map<int, AskedCandles> m_askedCandles;  // by stable id
+		std::map<int, int>          m_candlesDone;   // stable id -> the session its candles were last answered in
+		std::map<int, int64_t>      m_candlesEmpty;  // stable id -> when an empty answer came
+		std::set<int>               m_dirty;         // books to write
+		double                      m_bookEpoch = 0;
+		bool                        m_booksReady = false;
+		int                         m_lastSession = 0, m_booksLoaded = 0;
+		int64_t                     m_lastAnswer = -1000000;  // the last chart that came
+		StoreGetFn                  m_storeGet;
+		StoreSetFn                  m_storeSet;
 
 		struct Pending
 		{

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -133,6 +134,10 @@ namespace Mammon
 		// remembered between sessions (names, last prices), so the next opening has something to show at once
 		virtual std::string Cache() const { return {}; }
 		virtual void        LoadCache(const std::string& /*a_text*/) {}
+		// where the market may keep what it learned for the character played (charts already walked)
+		using StoreGetFn = std::function<bool(const std::string&, std::string&)>;
+		using StoreSetFn = std::function<void(const std::string&, const std::string&)>;
+		virtual void SetStore(StoreGetFn /*a_get*/, StoreSetFn /*a_set*/) {}
 
 		virtual bool IsOpen() const;
 		virtual int  HourOfDay() const;

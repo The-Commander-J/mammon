@@ -235,13 +235,15 @@ namespace
 		bool                     holdTrades = false;  // the answers to Buy / Sell wait until this is false again
 		int                      tradeCode = 0;  // 0: the real outcome
 		int                      asked = 0, namesAsked = 0, historyAsked = 0, trades = 0;
+		int                      session = 40, lastCandles = 0, candlesAsked = 0;
+		double                   candleShift = 1;  // another course of the market
 
 		std::vector<std::string> Snapshot() const
 		{
 			std::vector<std::string> out;
 			char                     buf[512];
 			std::string              head = "3," + std::to_string(serial) + ",1";
-			const double             m[22] = { double(open), ut, 9, 17, open ? 3.5 : 16, 40, 4, 8, cash, 0.02, 10, 0, 0, 0, 1000, 7, 24, ut, 0, 0, 0, 0 };
+			const double             m[22] = { double(open), ut, 9, 17, open ? 3.5 : 16, double(session), 4, 8, cash, 0.02, 10, 0, 0, 0, 1000, 7, 24, ut, 0, 0, 0, 0 };
 			for (const double v : m) {
 				std::snprintf(buf, sizeof(buf), ",%g", v);
 				head += buf;
@@ -284,8 +286,14 @@ namespace
 			++mod.historyAsked;
 			std::vector<double> v;
 			const int           n = a_kind == History::kIntraday ? 5 : a_count;
+			if (a_kind == History::kCandles) {
+				mod.lastCandles = a_count;
+				++mod.candlesAsked;
+			}
 			for (int i = 0; i < n; ++i) {
-				const double p = mod.prices[std::size_t(a_index)] * (0.95 + 0.01 * i);
+				// candles: the same price for the same session, whatever was asked
+				const int    k = a_kind == History::kCandles ? mod.session - n + 1 + i : i;
+				const double p = mod.prices[std::size_t(a_index)] * (a_kind == History::kCandles ? (0.5 + 0.01 * k) * mod.candleShift : 0.95 + 0.01 * i);
 				if (a_kind == History::kCandles) v.insert(v.end(), { p * 0.99, p * 1.02, p * 0.97, p });
 				else v.push_back(p);
 			}
@@ -396,6 +404,82 @@ namespace
 		CHECK(m.Candles(1, Range::kWeek).size() == 7);
 		CHECK(m.Candles(1, Range::kMonth).back().close == 1240);
 		CHECK(m.Loaded());
+		{
+			// the finished sessions are kept for the character: the next time only the new ones are asked
+			FakeSsse                           bm;
+			std::map<std::string, std::string> store;
+			auto get = [&store](const std::string& k, std::string& v) {
+				const auto it = store.find(k);
+				if (it == store.end()) return false;
+				v = it->second;
+				return true;
+			};
+			auto       set = [&store](const std::string& k, const std::string& v) { store[k] = v; };
+			auto       open = [&](SsseMarket& x, int64_t& t) {
+                x.SetStore(get, set);
+                x.Poll(t += 500, {});
+                x.Poll(t += 500, {});
+                x.Poll(t += 500, {});
+			};
+			int64_t    t = 1000;
+			SsseMarket a(std::make_unique<FakeBridge>(bm));
+			open(a, t);
+			CHECK(a.Loaded());
+			CHECK(!a.HistoryReady(2, Range::kMonth));
+			// nobody looks: the month charts come one after the other in the quiet
+			for (int i = 0; i < 20; ++i) a.Poll(t += SsseMarket::kQuietMs, {});
+			CHECK(bm.candlesAsked == 6 && bm.lastCandles == 30);
+			for (int c = 0; c < 6; ++c) CHECK(a.HistoryReady(c, Range::kMonth) && a.HistoryReady(c, Range::kWeek));
+			CHECK(a.Candles(2, Range::kMonth).size() == 30);
+			CHECK(store.size() == 6);
+			// three sessions later, another moment of the same market
+			bm.session = 43;
+			bm.candlesAsked = 0;
+			SsseMarket b(std::make_unique<FakeBridge>(bm));
+			open(b, t);
+			CHECK(b.BooksLoaded() == 6);
+			CHECK(!b.HistoryReady(2, Range::kMonth));
+			(void)b.Candles(2, Range::kMonth);
+			b.Poll(t += 500, {});
+			CHECK(bm.lastCandles == 6);  // sessions 40 to 43, and two to compare
+			b.Poll(t += 500, {});
+			CHECK(b.HistoryReady(2, Range::kMonth));
+			const auto cs = b.Candles(2, Range::kMonth);
+			CHECK(cs.size() == 30);
+			CHECK(std::fabs(cs[cs.size() - 2].close - 211 * (0.5 + 0.01 * 42)) < 1e-6);
+			// the same moment again: nothing to ask
+			for (int i = 0; i < 20; ++i) b.Poll(t += SsseMarket::kQuietMs, {});
+			bm.candlesAsked = 0;
+			SsseMarket d(std::make_unique<FakeBridge>(bm));
+			open(d, t);
+			for (int c = 0; c < 6; ++c) CHECK(d.HistoryReady(c, Range::kMonth));
+			CHECK(bm.candlesAsked == 0);
+			// a later day than the one shown came from another course: an earlier moment forgets it
+			bm.session = 41;
+			d.Poll(t += SsseMarket::kRefreshMs, {});
+			d.Poll(t += 500, {});
+			CHECK(d.HistoryReady(2, Range::kMonth) && d.Candles(2, Range::kMonth).size() == 30);
+			bm.session = 43;
+			d.Poll(t += SsseMarket::kRefreshMs, {});
+			d.Poll(t += 500, {});
+			CHECK(!d.HistoryReady(2, Range::kMonth));  // sessions 41 and 42 are walked again
+			// the mod says otherwise about kept sessions: they are walked again in full
+			bm.session = 44;
+			bm.candleShift = 1.1;
+			bm.candlesAsked = 0;
+			SsseMarket e(std::make_unique<FakeBridge>(bm));
+			open(e, t);
+			(void)e.Candles(2, Range::kMonth);
+			e.Poll(t += 500, {});
+			CHECK(bm.lastCandles < 30);
+			(void)e.Candles(2, Range::kMonth);
+			e.Poll(t += 500, {});
+			(void)e.Candles(2, Range::kMonth);
+			e.Poll(t += 500, {});
+			CHECK(bm.lastCandles == 30);
+			e.Poll(t += 500, {});
+			CHECK(std::fabs(e.Candles(2, Range::kMonth).front().close - 211 * (0.5 + 0.01 * 15) * 1.1) < 1e-6);
+		}
 		{
 			// the names come back from the cache at once
 			FakeSsse   m2;

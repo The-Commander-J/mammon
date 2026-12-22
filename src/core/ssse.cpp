@@ -3,7 +3,10 @@
 #include "core/text.h"
 #include "core/util.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <sstream>
 #include <cmath>
 #include <cstdlib>
 
@@ -199,6 +202,18 @@ namespace Mammon
 		m_snap = std::move(s);
 		m_have = true;
 		m_snapTime = m_time;
+		if (!m_booksReady || m_snap.epoch != m_bookEpoch) LoadBooks();
+		else if (Session() < m_lastSession) {
+			// an earlier day than before (another moment of the same market): what came after it may have gone otherwise
+			for (auto& [stable, b] : m_books) {
+				const auto it = b.candles.lower_bound(Session());
+				if (it == b.candles.end()) continue;
+				b.candles.erase(it, b.candles.end());
+				m_dirty.insert(stable);
+			}
+			m_candlesDone.clear();
+		}
+		m_lastSession = Session();
 		Rebuild();
 		m_changed = true;
 	}
@@ -216,6 +231,8 @@ namespace Mammon
 
 	void SsseMarket::OnHistory(int a_stable, SsseBridge::History a_kind, int a_count, const std::vector<double>& a_values)
 	{
+		m_lastAnswer = m_now;
+		if (a_kind == SsseBridge::History::kCandles) return OnCandles(a_stable, a_count, a_values);
 		const auto id = SeriesId(a_stable, a_kind, a_count);
 		m_askedSeries.erase(id);
 		auto& s = m_series[id];
@@ -327,6 +344,7 @@ namespace Mammon
 		}
 		for (auto it = m_askedNames.begin(); it != m_askedNames.end();) it = a_nowMs - it->second > kTimeoutMs ? m_askedNames.erase(it) : std::next(it);
 		for (auto it = m_askedSeries.begin(); it != m_askedSeries.end();) it = a_nowMs - it->second > kSeriesTimeoutMs ? m_askedSeries.erase(it) : std::next(it);
+		for (auto it = m_askedCandles.begin(); it != m_askedCandles.end();) it = a_nowMs - it->second.at > kSeriesTimeoutMs ? m_askedCandles.erase(it) : std::next(it);
 		if (m_pending.on && a_nowMs - m_pending.at > kTradeTimeoutMs) OnTrade(m_pending.stable, m_pending.qty, -1);
 
 		// While an order waits, ask nothing else: the mod's market runs one call at a time, and the order should not
@@ -339,7 +357,7 @@ namespace Mammon
 
 		// a new snapshot every 20 seconds like the mod's own page, at once after a trade; not while a chart is on its
 		// way (the mod answers one call after the other), unless the prices are a minute old
-		const bool chartBusy = !m_askedSeries.empty() && a_nowMs - m_lastSnap < 60000;
+		const bool chartBusy = (!m_askedSeries.empty() || !m_askedCandles.empty()) && a_nowMs - m_lastSnap < 60000;
 		const bool refresh = m_active ? a_nowMs - m_lastSnap >= kRefreshMs && !chartBusy : !m_have;
 		if (!m_askedSnap.on && (m_lastSnap < 0 || m_snapSoon || refresh)) {
 			m_snapSoon = false;
@@ -368,15 +386,27 @@ namespace Mammon
 			}
 			// curves: what the screen wanted first, then the rows on the screen
 			// one at a time, like the mod's own page
-			int seriesBudget = 1 - int(m_askedSeries.size());
+			int seriesBudget = 1 - int(m_askedSeries.size() + m_askedCandles.size());
 			auto wanted = std::move(m_wanted);
 			m_wanted.clear();
 			for (const auto& [c, range] : wanted) {
-				const auto kind = range == 0 ? SsseBridge::History::kIntraday : SsseBridge::History::kCandles;
-				AskHistory(c, kind, range == 0 ? 0 : range == 1 ? 7 : 30, a_nowMs, seriesBudget);
+				if (range == 0) AskHistory(c, SsseBridge::History::kIntraday, 0, a_nowMs, seriesBudget);
+				else AskCandles(c, range == 1 ? 7 : 30, a_nowMs, seriesBudget);
 			}
 			if (m_active)
 				for (const int c : a_visible) AskHistory(c, SsseBridge::History::kIntraday, 0, a_nowMs, seriesBudget);
+			// the month charts nobody looked at yet, one after the other, only while the mod has nothing else to do
+			// and never right after another call: whatever the screen wants always comes first
+			if (m_active && seriesBudget > 0 && wanted.empty() && m_askedNames.empty() && !m_askedSnap.on && m_askedHeadlines.empty() &&
+				a_nowMs - m_lastAnswer >= kQuietMs && a_nowMs - m_lastSnap >= kQuietMs && Loaded()) {
+				std::vector<int> order = a_visible;
+				for (int i = 0; i < int(m_snap.rows.size()); ++i) order.push_back(i);
+				for (const int c : order) {
+					if (CandlesReady(c, 30)) continue;
+					AskCandles(c, 30, a_nowMs, seriesBudget);
+					if (seriesBudget <= 0) break;
+				}
+			}
 			// headline texts: one at a time, the newest first
 			for (auto it = m_askedHeadlines.begin(); it != m_askedHeadlines.end();)
 				it = a_nowMs - it->second > kSeriesTimeoutMs ? m_askedHeadlines.erase(it) : std::next(it);
@@ -404,6 +434,7 @@ namespace Mammon
 			}
 		}
 
+		SaveBooks(4);
 		const bool changed = m_changed;
 		m_changed = false;
 		return changed;
@@ -424,7 +455,153 @@ namespace Mammon
 		}
 	}
 
-	bool SsseMarket::Waiting() const { return m_askedSnap.on || !m_askedNames.empty() || !m_askedSeries.empty() || m_pending.on; }
+	bool SsseMarket::Waiting() const
+	{
+		return m_askedSnap.on || !m_askedNames.empty() || !m_askedSeries.empty() || !m_askedCandles.empty() || m_pending.on;
+	}
+
+	// ---- the books of finished sessions ----
+
+	namespace
+	{
+		bool Near(double a_a, double a_b) { return std::fabs(a_a - a_b) <= 0.002 * std::max(std::fabs(a_a), std::fabs(a_b)) + 0.01; }
+		std::string BookKey(int a_stable) { return "chart." + std::to_string(a_stable); }
+	}
+
+	void SsseMarket::LoadBooks()
+	{
+		m_books.clear();
+		m_candlesDone.clear();
+		m_dirty.clear();
+		m_booksReady = true;
+		m_bookEpoch = m_snap.epoch;
+		m_lastSession = Session();
+		m_booksLoaded = 0;
+		if (!m_storeGet) return;
+		for (const auto& r : m_snap.rows) {
+			std::string v;
+			if (!m_storeGet(BookKey(r.stable), v)) continue;
+			// "1 epoch first", then "session open high low close" a line
+			std::istringstream in(v);
+			int    version = 0, first = 0;
+			double epoch = 0;
+			if (!(in >> version >> epoch >> first) || version != 1 || !Near(epoch, m_snap.epoch)) continue;  // another market
+			Book   b;
+			b.first = first;
+			int    s;
+			Candle c;
+			while (in >> s >> c.open >> c.high >> c.low >> c.close)
+				if (s < Session() && c.close > 0) b.candles[s] = c;  // a later day belongs to another moment
+			m_books[r.stable] = std::move(b);
+			++m_booksLoaded;
+		}
+	}
+
+	void SsseMarket::SaveBooks(int a_most)
+	{
+		if (!m_storeSet) {
+			m_dirty.clear();
+			return;
+		}
+		while (!m_dirty.empty() && a_most-- > 0) {
+			const int stable = *m_dirty.begin();
+			m_dirty.erase(m_dirty.begin());
+			const auto it = m_books.find(stable);
+			if (it == m_books.end()) continue;
+			char        buf[160];
+			std::string out;
+			std::snprintf(buf, sizeof(buf), "1 %.17g %d\n", m_bookEpoch, it->second.first);
+			out += buf;
+			// the newest 400 sessions at most (well under the store's 64 KB)
+			auto from = it->second.candles.begin();
+			if (it->second.candles.size() > 400) std::advance(from, std::ptrdiff_t(it->second.candles.size() - 400));
+			for (auto c = from; c != it->second.candles.end(); ++c) {
+				std::snprintf(buf, sizeof(buf), "%d %.8g %.8g %.8g %.8g\n", c->first, c->second.open, c->second.high, c->second.low, c->second.close);
+				out += buf;
+			}
+			m_storeSet(BookKey(stable), out);
+		}
+	}
+
+	int SsseMarket::Missing(int a_company, int a_sessions) const
+	{
+		if (a_company < 0 || a_company >= int(m_snap.rows.size())) return -1;
+		const int  stable = m_snap.rows[std::size_t(a_company)].stable;
+		const auto it = m_books.find(stable);
+		const int  now = Session();
+		int        from = now - a_sessions + 1;
+		if (it != m_books.end()) from = std::max(from, it->second.first);
+		for (int s = from; s < now; ++s)
+			if (it == m_books.end() || !it->second.candles.count(s)) return s;
+		return -1;
+	}
+
+	bool SsseMarket::CandlesReady(int a_company, int a_sessions) const
+	{
+		if (!m_have || a_company < 0 || a_company >= int(m_snap.rows.size())) return false;
+		if (Missing(a_company, a_sessions) < 0) return true;
+		// answered in this session counts, even with less in it (a young company): the chart shows what there is
+		const auto d = m_candlesDone.find(m_snap.rows[std::size_t(a_company)].stable);
+		return d != m_candlesDone.end() && d->second == Session();
+	}
+
+	void SsseMarket::AskCandles(int a_company, int a_sessions, int64_t a_now, int& a_budget)
+	{
+		if (a_budget <= 0 || CandlesReady(a_company, a_sessions)) return;
+		const int stable = m_snap.rows[std::size_t(a_company)].stable;
+		if (m_askedCandles.count(stable)) return;
+		if (const auto e = m_candlesEmpty.find(stable); e != m_candlesEmpty.end() && a_now - e->second < kEmptyRetryMs) return;
+		// the sessions since the oldest one missing, and two before it to see that the kept ones still match
+		const int miss = Missing(a_company, a_sessions);
+		const int count = std::clamp(Session() - miss + 1 + 2, 2, 30);
+		if (m_bridge->AskHistory(a_company, stable, SsseBridge::History::kCandles, count)) {
+			m_askedCandles[stable] = { a_now, count, Session() };
+			--a_budget;
+		}
+	}
+
+	void SsseMarket::OnCandles(int a_stable, int a_count, const std::vector<double>& a_values)
+	{
+		const auto a = m_askedCandles.find(a_stable);
+		const int  asked = a != m_askedCandles.end() ? a->second.session : Session();
+		if (a != m_askedCandles.end()) m_askedCandles.erase(a);
+		m_changed = true;
+		std::vector<Candle> got;
+		for (std::size_t i = 0; i + 3 < a_values.size(); i += 4) {
+			const Candle c{ a_values[i], a_values[i + 1], a_values[i + 2], a_values[i + 3] };
+			if (std::isfinite(c.open) && std::isfinite(c.close) && c.close > 0) got.push_back(c);
+		}
+		if (got.empty()) {
+			// the call may have failed while the mod was busy: ask again in a minute
+			m_candlesEmpty[a_stable] = m_now;
+			m_candlesDone[a_stable] = Session();
+			return;
+		}
+		m_candlesEmpty.erase(a_stable);
+		if (Session() != asked) return;  // a new session began meanwhile: asked again with the right count
+		// the newest candle is the session now; if it is not, it is the one before
+		int last = asked;
+		for (const auto& r : m_snap.rows)
+			if (r.stable == a_stable) {
+				const auto& c = got.back();
+				if (!Near(c.open, r.open) && !Near(c.close, r.price) && Near(c.close, r.prev)) last = asked - 1;
+			}
+		auto&     b = m_books[a_stable];
+		const int oldest = last - int(got.size()) + 1;
+		if (int(got.size()) < a_count) b.first = oldest;  // the company did not trade before
+		// the kept sessions must match what the mod says now; if not, they came from another course of the market
+		// and the chart is walked again in full
+		bool other = false;
+		for (std::size_t i = 0; i < got.size() && !other; ++i) {
+			const auto k = b.candles.find(oldest + int(i));
+			other = k != b.candles.end() && !Near(k->second.close, got[i].close);
+		}
+		if (other) b.candles.clear();
+		for (std::size_t i = 0; i < got.size(); ++i)
+			if (oldest + int(i) < asked) b.candles[oldest + int(i)] = got[i];  // the session now comes from the snapshot
+		if (!other) m_candlesDone[a_stable] = asked;
+		m_dirty.insert(a_stable);
+	}
 
 	bool SsseMarket::TakeTrade(TradeNotice& a_out)
 	{
@@ -459,7 +636,7 @@ namespace Mammon
 		if (range > 0) {
 			// the closes of the session candles
 			const auto cs = Candles(a_company, a_range);
-			if (!cs.empty()) {
+			if (cs.size() >= 2) {
 				std::vector<double> v;
 				for (const auto& c : cs) v.push_back(c.close);
 				return v;
@@ -615,22 +792,23 @@ namespace Mammon
 	std::vector<Candle> SsseMarket::Candles(int a_company, Range a_range) const
 	{
 		if (a_range == Range::kDay) return Market::Candles(a_company, a_range);
-		// the week needs 7 sessions (quicker to walk), the month 30; the month's serve the week too
-		const auto month = Find(a_company, SsseBridge::History::kCandles, 30);
-		const auto s = a_range == Range::kWeek && !month ? Find(a_company, SsseBridge::History::kCandles, 7) : month;
-		if (!s || s->key != SessionKey()) m_wanted.emplace_back(a_company, a_range == Range::kWeek ? 1 : 2);
 		std::vector<Candle> out;
-		if (!s) return out;
-		for (std::size_t i = 0; i + 3 < s->values.size(); i += 4) out.push_back({ s->values[i], s->values[i + 1], s->values[i + 2], s->values[i + 3] });
-		const std::size_t keep = a_range == Range::kWeek ? 7 : 30;
-		if (out.size() > keep) out.erase(out.begin(), out.end() - std::ptrdiff_t(keep));
-		// the newest candle ends at the price now
-		const auto q = QuoteOf(a_company);
-		if (!out.empty() && q.price > 0) {
-			auto& c = out.back();
-			c.close = q.price;
-			c.high = std::max(c.high, q.price);
-			c.low = std::min(c.low, q.price);
+		if (a_company < 0 || a_company >= int(m_snap.rows.size())) return out;
+		const int n = a_range == Range::kWeek ? 7 : 30;
+		if (!CandlesReady(a_company, n)) m_wanted.emplace_back(a_company, a_range == Range::kWeek ? 1 : 2);
+		const auto& r = m_snap.rows[std::size_t(a_company)];
+		const auto  b = m_books.find(r.stable);
+		const int   now = Session();
+		if (b != m_books.end())
+			for (auto it = b->second.candles.lower_bound(now - n + 1); it != b->second.candles.end() && it->first < now; ++it) out.push_back(it->second);
+		// the session now, from the prices
+		if (r.price > 0) {
+			Candle c;
+			c.open = r.open > 0 ? r.open : r.prev > 0 ? r.prev : r.price;
+			c.close = r.price;
+			c.high = std::max({ c.open, c.close, r.high });
+			c.low = std::min({ c.open, c.close, r.low > 0 ? r.low : r.price });
+			out.push_back(c);
 		}
 		return out;
 	}
@@ -643,8 +821,7 @@ namespace Mammon
 		if (!m_have || a_company < 0 || a_company >= int(m_snap.rows.size())) return false;
 		const int stable = m_snap.rows[std::size_t(a_company)].stable;
 		if (a_range == Range::kDay) return m_series.count(SeriesId(stable, SsseBridge::History::kIntraday, 0)) > 0;
-		const bool month = m_series.count(SeriesId(stable, SsseBridge::History::kCandles, 30)) > 0;
-		return a_range == Range::kWeek ? month || m_series.count(SeriesId(stable, SsseBridge::History::kCandles, 7)) > 0 : month;
+		return CandlesReady(a_company, a_range == Range::kWeek ? 7 : 30);
 	}
 
 	void SsseMarket::OnHeadline(int a_id, int a_target, const std::string& a_text)
