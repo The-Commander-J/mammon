@@ -376,12 +376,8 @@ namespace Mammon
 
 	void Canvas::FillQuad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, Rgb c, float a)
 	{
-		if (a >= 0.999f) {
-			FillTriangle(x0, y0, x1, y1, x2, y2, c);
-			FillTriangle(x0, y0, x2, y2, x3, y3, c);
-			return;
-		}
-		// see-through: one coverage pass, so the shared edge is not blended twice
+		// one coverage pass over the whole quad: two triangles would each blend their shared diagonal at part
+		// cover, which leaves a faint seam through an opaque area
 		auto edge = [](float ax, float ay, float bx, float by, float px, float py) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); };
 		const float xs[4] = { x0, x1, x2, x3 }, ys[4] = { y0, y1, y2, y3 };
 		const int   left = int(std::floor(std::min({ x0, x1, x2, x3 }))), right = int(std::ceil(std::max({ x0, x1, x2, x3 })));

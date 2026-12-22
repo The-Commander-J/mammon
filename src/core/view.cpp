@@ -457,59 +457,35 @@ namespace Mammon
 		std::string lbl = std::string(SectorName(l, co.sector, m_market->SectorScheme())) + " \xC2\xB7 " + co.ticker;
 		Upper(lbl);
 
-		// the company's logo, top right, as large as the space beside the label, name and price allows.
+		// the company's logo, right of the name, at most half the panel wide; when the name leaves too little room
+		// it goes one row down, beside the price. The label row above (sector and ticker) stays whole.
 		// Colour logos are multiplied onto the panel in the standard look (white vanishes) and screened in the dark
 		// look (black vanishes); mono logos are drawn in the text colour. The name is never cut for it.
 		const Image* color = m_settings.colorLogos ? BrandColor(co.name, t.dark) : nullptr;
 		auto         pic = BrandMask(co.name, t.dark);
 		if (color) pic = BrandPic{ nullptr, color->w, color->h };
-		int lw = 0, lh = 0, ly = 0;
 		if (pic) {
 			const int priceW = c.TextWidth(Credits(l, q.price), g.F(26)) + g.S(20) +
 			                   c.TextWidth(Signed(l, q.Change()) + " (" + Pct(l, q.ChangePct()) + ")", g.F(12));
-			int chipsW = 0;  // the Day / Week / Month chips below: the logo may reach down beside them
-			for (const S n : { S::kRangeDay, S::kRangeWeek, S::kRangeMonth }) chipsW += c.SpacedWidth(Tr(l, n), g.F(9), g.F(1)) + g.S(16);
-			// three ways to place it beside the text: by label and name only, also by the price, also by the chips;
-			// the one that lets the logo be largest wins (wide logos stay up by the name, tall ones reach down)
-			// three ways to place it beside the text: by label and name, also by the price, also by the chips;
-			// the one that lets the logo be largest wins (wide logos stay up by the name, tall ones reach down).
-			// Only the name counts in the top band: the small label above it makes room instead (cut with "…").
 			const int nameW = c.TextWidth(co.name, g.F(18));
-			const int bandW[3] = { nameW, std::max(nameW, priceW), std::max({ nameW, priceW, chipsW }) };
-			const int bandH[3] = { g.S(40), g.S(74), g.S(93) };
-			float     k = 0;
-			int       boxH = bandH[0];
-			for (int b = 0; b < 3; ++b) {
-				const int   boxW = iw - bandW[b] - g.S(16);
-				const float kb = std::min({ float(boxW) / float(pic->w), float(bandH[b]) / float(pic->h), g.F(2.0f) });
-				if (kb > k) k = kb, boxH = bandH[b];
-			}
-			lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
-			ly = y + g.S(12) + (boxH - lh) / 2;
-			if (lw < g.S(36) && lh < g.S(30)) lw = lh = 0;
-			if (lw > 0) {
+			const int gap = g.S(12), half = iw / 2;
+			const int nameTop = yy + g.S(13), nameH = g.S(25), priceH = g.S(38);
+			const auto fit = [&](int a_w, int a_h) {
+				return a_w <= 0 || a_h <= 0 ? 0.0f : std::min({ float(a_w) / float(pic->w), float(a_h) / float(pic->h), g.F(2.0f) });
+			};
+			// beside the name: within the name row, or reaching down beside the price where that leaves room
+			const float kName = std::max(fit(std::min(half, iw - nameW - gap), nameH),
+				fit(std::min(half, iw - std::max(nameW, priceW) - gap), nameH + priceH));
+			// one row down, beside the price
+			const float kPrice = fit(std::min(half, iw - priceW - gap), priceH);
+			const bool  down = kName * float(pic->h) < float(g.S(18)) && kPrice > kName;
+			const float k = down ? kPrice : kName;
+			const int   lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
+			const int   ly = down ? nameTop + nameH + (priceH - lh) / 2 : nameTop + (lh <= nameH ? (nameH - lh) / 2 : 0);
+			if (lw >= g.S(24) || lh >= g.S(14)) {
 				const int lx = ix + iw - lw;
 				if (color) c.Picture(*color, lx, ly, lw, lh, t.dark ? Canvas::kScreen : Canvas::kMultiply);
 				else c.Mask(pic->mask, pic->w, pic->h, lx, ly, lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
-			}
-		}
-		{
-			// the label gives way to a logo beside it
-			int lblW = iw;
-			if (lw > 0 && ly < yy + g.S(12)) lblW = iw - lw - g.S(12);
-			if (c.SpacedWidth(lbl, g.F(9), g.F(2)) > lblW) {
-				// first without the ticker (it is in the list too), then cut
-				lbl = SectorName(l, co.sector, m_market->SectorScheme());
-				Upper(lbl);
-			}
-			while (lbl.size() > 1 && c.SpacedWidth(lbl, g.F(9), g.F(2)) > lblW) {
-				lbl.pop_back();
-				while (!lbl.empty() && (static_cast<unsigned char>(lbl.back()) & 0xC0) == 0x80) lbl.pop_back();
-				if (!lbl.empty() && (static_cast<unsigned char>(lbl.back()) & 0x80)) lbl.pop_back();
-				if (c.SpacedWidth(lbl + "\xE2\x80\xA6", g.F(9), g.F(2)) <= lblW) {
-					lbl += "\xE2\x80\xA6";
-					break;
-				}
 			}
 		}
 		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);

@@ -176,9 +176,9 @@ namespace Mammon
 	{
 		if (a_sector < 0 || a_sector >= 8) return "?";
 		if (a_scheme == 1) {
-			static const char* const de[8] = { "Schiffbau", "Technik", "Konsum", "Finanzen & Medien", "Rohstoffe & Energie", "Verteidigung",
+			static const char* const de[8] = { "Luft- & Raumfahrt", "Technik", "Konsum", "Finanzen & Medien", "Rohstoffe & Energie", "Verteidigung",
 				"Medizin & Biotech", "Transport & Luxus" };
-			static const char* const en[8] = { "Shipbuilding", "Technology", "Consumer", "Finance & media", "Resources & energy", "Defence",
+			static const char* const en[8] = { "Aerospace", "Technology", "Consumer", "Finance & media", "Resources & energy", "Defence",
 				"Medical & biotech", "Transport & luxury" };
 			return a_lang.en ? en[a_sector] : de[a_sector];
 		}
