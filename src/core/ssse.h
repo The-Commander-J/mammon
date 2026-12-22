@@ -74,7 +74,7 @@ namespace Mammon
 	class SsseMarket : public Market
 	{
 	public:
-		static constexpr int64_t kRefreshMs = 15000;  // a new snapshot this often while the app is open
+		static constexpr int64_t kRefreshMs = 20000;  // a new snapshot this often while the app is open
 		static constexpr int64_t kTimeoutMs = 15000;         // a name that did not come by then is asked again
 		static constexpr int64_t kSeriesTimeoutMs = 90000;   // a chart that did not come by then is asked again
 		static constexpr int64_t kEmptyRetryMs = 60000;      // a chart that came empty is asked again after this

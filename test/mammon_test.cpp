@@ -384,7 +384,8 @@ namespace
 		CHECK(m.Owned(1) == 5);
 		CHECK(std::fabs(m.Holdings().at(1).cost - 1200) < 1e-6);
 		CHECK(m.FeeFor(100) == 10 && m.FeeFor(1000) == 20);
-		// the curves of the visible rows were asked for
+		// the curves of the visible rows were asked for, one after the other
+		m.Poll(now += 500, { 0, 1 });
 		m.Poll(now += 500, { 0, 1 });
 		CHECK(m.Spark(1, 18).size() == 5);
 		CHECK(m.Spark(1, 18).back() == 1240);

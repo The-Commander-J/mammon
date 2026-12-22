@@ -337,8 +337,10 @@ namespace Mammon
 			return changed;
 		}
 
-		// a new snapshot every few seconds (the mod's own page does the same), at once after a trade
-		const bool refresh = m_active ? a_nowMs - m_lastSnap >= kRefreshMs : !m_have;
+		// a new snapshot every 20 seconds like the mod's own page, at once after a trade; not while a chart is on its
+		// way (the mod answers one call after the other), unless the prices are a minute old
+		const bool chartBusy = !m_askedSeries.empty() && a_nowMs - m_lastSnap < 60000;
+		const bool refresh = m_active ? a_nowMs - m_lastSnap >= kRefreshMs && !chartBusy : !m_have;
 		if (!m_askedSnap.on && (m_lastSnap < 0 || m_snapSoon || refresh)) {
 			m_snapSoon = false;
 			if (m_bridge->AskSnapshot()) {
@@ -365,12 +367,13 @@ namespace Mammon
 				m_bridge->AskName(int(i), r.stable);
 			}
 			// curves: what the screen wanted first, then the rows on the screen
-			int seriesBudget = 2 - int(m_askedSeries.size());
+			// one at a time, like the mod's own page
+			int seriesBudget = 1 - int(m_askedSeries.size());
 			auto wanted = std::move(m_wanted);
 			m_wanted.clear();
 			for (const auto& [c, range] : wanted) {
 				const auto kind = range == 0 ? SsseBridge::History::kIntraday : SsseBridge::History::kCandles;
-				AskHistory(c, kind, range == 0 ? 0 : 30, a_nowMs, seriesBudget);
+				AskHistory(c, kind, range == 0 ? 0 : range == 1 ? 7 : 30, a_nowMs, seriesBudget);
 			}
 			if (m_active)
 				for (const int c : a_visible) AskHistory(c, SsseBridge::History::kIntraday, 0, a_nowMs, seriesBudget);
@@ -612,7 +615,9 @@ namespace Mammon
 	std::vector<Candle> SsseMarket::Candles(int a_company, Range a_range) const
 	{
 		if (a_range == Range::kDay) return Market::Candles(a_company, a_range);
-		const auto s = Find(a_company, SsseBridge::History::kCandles, 30);
+		// the week needs 7 sessions (quicker to walk), the month 30; the month's serve the week too
+		const auto month = Find(a_company, SsseBridge::History::kCandles, 30);
+		const auto s = a_range == Range::kWeek && !month ? Find(a_company, SsseBridge::History::kCandles, 7) : month;
 		if (!s || s->key != SessionKey()) m_wanted.emplace_back(a_company, a_range == Range::kWeek ? 1 : 2);
 		std::vector<Candle> out;
 		if (!s) return out;
@@ -637,8 +642,9 @@ namespace Mammon
 		// answered counts, even with nothing in it (a company without trades yet): the chart then shows what it has
 		if (!m_have || a_company < 0 || a_company >= int(m_snap.rows.size())) return false;
 		const int stable = m_snap.rows[std::size_t(a_company)].stable;
-		return a_range == Range::kDay ? m_series.count(SeriesId(stable, SsseBridge::History::kIntraday, 0)) > 0
-		                              : m_series.count(SeriesId(stable, SsseBridge::History::kCandles, 30)) > 0;
+		if (a_range == Range::kDay) return m_series.count(SeriesId(stable, SsseBridge::History::kIntraday, 0)) > 0;
+		const bool month = m_series.count(SeriesId(stable, SsseBridge::History::kCandles, 30)) > 0;
+		return a_range == Range::kWeek ? month || m_series.count(SeriesId(stable, SsseBridge::History::kCandles, 7)) > 0 : month;
 	}
 
 	void SsseMarket::OnHeadline(int a_id, int a_target, const std::string& a_text)
