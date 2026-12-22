@@ -29,7 +29,13 @@ def mask_of(path):
         lum = (299 * r + 587 * g + 114 * b) // 1000
         d = max(0, (255 - lum) - FLOOR) * 255 // (255 - FLOOR)
         out.append(d * a // 255)
-    return out
+    # cut away the empty margins, so every logo can be drawn as large as its own marks allow
+    rows = [y for y in range(H) if max(out[y * W:(y + 1) * W]) > 8]
+    cols = [x for x in range(W) if max(out[x::W]) > 8]
+    if not rows:
+        return 1, 1, [0]
+    x0, x1, y0, y1 = cols[0], cols[-1] + 1, rows[0], rows[-1] + 1
+    return x1 - x0, y1 - y0, [out[y * W + x] for y in range(y0, y1) for x in range(x0, x1)]
 
 
 def runs_of(data):
@@ -45,12 +51,13 @@ def runs_of(data):
 
 arrays, table = [], []
 for k, path in enumerate(sorted(SRC.glob("*.png"))):
-    flat = runs_of(mask_of(path))
+    w, h, data = mask_of(path)
+    flat = runs_of(data)
     body = "\n".join("\t\t" + ", ".join(str(x) for x in flat[j:j + 24]) + "," for j in range(0, len(flat), 24))
     arrays.append(f"\tinline constexpr uint8_t kBrandRuns{k}[] = {{\n{body}\n\t}};")
-    table.append(f'\t\t{{ "{path.stem}", kBrandRuns{k}, sizeof(kBrandRuns{k}) }},')
+    table.append(f'\t\t{{ "{path.stem}", {w}, {h}, kBrandRuns{k}, sizeof(kBrandRuns{k}) }},')
 
-out = f"""// Company logos as ink masks ({W} x {H}), run-length coded as (value, count) pairs.
+out = f"""// Company logos as ink masks, cut to their marks, run-length coded as (value, count) pairs.
 // Made by tools/make_brand_logos.py from tools/brand-logos/*.png; do not edit.
 // A logo belongs to the company whose name starts with the logo's name (letters and digits only, any case).
 #pragma once
@@ -60,13 +67,12 @@ out = f"""// Company logos as ink masks ({W} x {H}), run-length coded as (value,
 
 namespace Mammon
 {{
-	inline constexpr int kBrandW = {W}, kBrandH = {H};
-
 {chr(10).join(arrays)}
 
 	struct BrandLogo
 	{{
 		const char*    name;
+		int            w, h;
 		const uint8_t* runs;
 		std::size_t    size;
 	}};

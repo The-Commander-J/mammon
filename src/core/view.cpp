@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <optional>
 #include <string_view>
 #include <cmath>
 #include <cstdio>
@@ -92,7 +93,12 @@ namespace Mammon
 		}
 
 		// the company's logo as an ink mask, or nullptr when there is none (see brand_logos.h)
-		const std::vector<uint8_t>* BrandMask(const std::string& a_company)
+		struct BrandPic
+		{
+			const uint8_t* mask;
+			int            w, h;
+		};
+		std::optional<BrandPic> BrandMask(const std::string& a_company)
 		{
 			const auto key = [](std::string_view a_s) {
 				std::string k;
@@ -113,15 +119,15 @@ namespace Mammon
 				}
 				it = found.emplace(name, best).first;
 			}
-			if (it->second < 0) return nullptr;
-			auto& m = masks[std::size_t(it->second)];
+			if (it->second < 0) return std::nullopt;
+			auto&       m = masks[std::size_t(it->second)];
+			const auto& b = kBrandLogos[std::size_t(it->second)];
 			if (m.empty()) {
-				const auto& b = kBrandLogos[std::size_t(it->second)];
-				m.reserve(std::size_t(kBrandW) * std::size_t(kBrandH));
+				m.reserve(std::size_t(b.w) * std::size_t(b.h));
 				for (std::size_t i = 0; i + 1 < b.size; i += 2) m.insert(m.end(), b.runs[i + 1], b.runs[i]);
-				m.resize(std::size_t(kBrandW) * std::size_t(kBrandH), 0);
+				m.resize(std::size_t(b.w) * std::size_t(b.h), 0);
 			}
-			return &m;
+			return BrandPic{ m.data(), b.w, b.h };
 		}
 
 		// a five-pointed star
@@ -447,19 +453,25 @@ namespace Mammon
 		const int   ix = x + g.S(14), iw = w - g.S(28);
 		int         yy = y + g.S(12);
 
-		// the company's logo, top right: multiplied onto the panel (white parts vanish, black becomes ink)
-		int logoW = 0;
-		if (const auto* mask = BrandMask(co.name)) {
-			const int lh = g.S(60), lw = lh * kBrandW / kBrandH;
-			logoW = lw + g.S(10);
-			c.Mask(mask->data(), kBrandW, kBrandH, x + w - g.S(12) - lw, y + g.S(14), lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
-		}
-
 		std::string lbl = std::string(SectorName(l, co.sector, m_market->SectorScheme())) + " \xC2\xB7 " + co.ticker;
 		Upper(lbl);
 		c.Spaced(ix, yy, lbl, g.F(9), g.F(2), t.dark ? Hex(0x6FD07E) : t.accentDark);
 		yy += g.S(13);
-		c.Text(ix, yy, c.Fit(co.name, g.F(18), iw - logoW), g.F(18), t.ink);
+		// the company's logo, top right, as large as the space beside the name and the price allows:
+		// multiplied onto the panel (white and clear parts vanish, black becomes ink). The name is never cut for it.
+		if (const auto pic = BrandMask(co.name)) {
+			const int   priceW = c.TextWidth(Credits(l, q.price), g.F(26)) + g.S(20) +
+			                   c.TextWidth(Signed(l, q.Change()) + " (" + Pct(l, q.ChangePct()) + ")", g.F(12));
+			int chipsW = 0;  // the Day / Week / Month chips below: the logo may reach down beside them
+			for (const S n : { S::kRangeDay, S::kRangeWeek, S::kRangeMonth }) chipsW += c.SpacedWidth(Tr(l, n), g.F(9), g.F(1)) + g.S(16);
+			const int   textW = std::max({ c.TextWidth(co.name, g.F(18)), priceW, c.SpacedWidth(lbl, g.F(9), g.F(2)), chipsW });
+			const int   boxW = std::min(iw - textW - g.S(16), iw * 45 / 100), boxH = g.S(93);
+			const float k = std::min({ float(boxW) / float(pic->w), float(boxH) / float(pic->h), g.F(1.6f) });
+			const int   lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
+			if (lw >= g.S(36) || lh >= g.S(30))
+				c.Mask(pic->mask, pic->w, pic->h, ix + iw - lw, y + g.S(12) + (boxH - lh) / 2, lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
+		}
+		c.Text(ix, yy, c.Fit(co.name, g.F(18), iw), g.F(18), t.ink);
 		yy += g.S(25);
 		const bool  rising = q.Change() >= 0;
 		const int   pw = c.Text(ix, yy, Credits(l, q.price), g.F(26), t.ink);

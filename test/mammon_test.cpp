@@ -732,6 +732,13 @@ namespace
 				Save(app.Render(), pre + "2_board");
 				Key(app, kEnter);
 				Save(app.Render(), pre + "2b_detail");
+				Key(app, kBack);
+				for (int i = 0; i < 3; ++i) Key(app, kDown);  // Deimos: a wide logo
+				Key(app, kEnter);
+				Save(app.Render(), pre + "2c_logo");
+				Key(app, kBack);
+				for (int i = 0; i < 3; ++i) Key(app, kUp);
+				Key(app, kEnter);
 				Key(app, kEnter);
 				Key(app, kRight);
 				Key(app, kRight);
