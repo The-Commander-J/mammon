@@ -77,6 +77,7 @@ namespace Mammon
 		static constexpr int64_t kRefreshMs = 15000;  // a new snapshot this often while the app is open
 		static constexpr int64_t kTimeoutMs = 15000;         // a name that did not come by then is asked again
 		static constexpr int64_t kSeriesTimeoutMs = 90000;   // a chart that did not come by then is asked again
+		static constexpr int64_t kEmptyRetryMs = 60000;      // a chart that came empty is asked again after this
 		static constexpr int64_t kSnapTimeoutMs = 120000;    // a snapshot that did not come by then is asked again
 		// the first prices: after loading, the mod's market can be busy for minutes; offline only after this long
 		static constexpr int64_t kFirstTimeoutMs = 300000;
@@ -145,6 +146,7 @@ namespace Mammon
 		{
 			std::string         key;  // session:slot:stamp it belongs to
 			std::vector<double> values;
+			int64_t             emptyAt = -1;  // when an empty answer came (asked again a while later)
 		};
 		struct Asked
 		{

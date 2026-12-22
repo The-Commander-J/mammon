@@ -223,6 +223,9 @@ namespace Mammon
 		s.values.clear();
 		for (const double v : a_values)
 			if (std::isfinite(v) && v > 0) s.values.push_back(v);
+		// nothing in it: the call may have failed while the mod was busy; ask again in a minute
+		s.emptyAt = s.values.empty() ? m_now : -1;
+		if (s.values.empty()) s.key.clear();
 		m_changed = true;
 	}
 
@@ -411,6 +414,7 @@ namespace Mammon
 		if (m_askedSeries.count(id)) return;
 		const auto it = m_series.find(id);
 		if (it != m_series.end() && it->second.key == SessionKey()) return;
+		if (it != m_series.end() && it->second.emptyAt >= 0 && a_now - it->second.emptyAt < kEmptyRetryMs) return;
 		if (m_bridge->AskHistory(a_company, stable, a_kind, a_count)) {
 			m_askedSeries[id] = a_now;
 			--a_budget;
