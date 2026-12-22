@@ -345,11 +345,31 @@ namespace Mammon
 		return c >= 0 && !m_market->HistoryReady(c, Range(range));
 	}
 
+	bool App::TickerMoving() const
+	{
+		if (!m_shown || !m_settings.ticker || (!m_toast.empty() && m_host.NowMs() < m_toastUntil)) return false;
+		const int64_t el = m_host.NowMs() - m_tickerAt;
+		if (el < 450) return true;
+		return m_tickerOverflow > 0 && el >= 1400 && el <= 1600 + int64_t(m_tickerOverflow) * 1000 / 45;
+	}
+
+	void App::StepTicker()
+	{
+		const int64_t now = m_host.NowMs();
+		if (m_tickerAt == 0) m_tickerAt = now;
+		if (now - m_tickerAt < std::max<int64_t>(m_tickerLen, 4000)) return;
+		++m_tickerIdx;
+		m_tickerAt = now;
+		m_tickerOverflow = 0;
+		Show();
+	}
+
 	bool App::Animating() const
 	{
 		if (!m_shown) return false;
 		if (Loading() && m_tab != kTabOptions) return true;
 		if (ChartLoading()) return true;  // the chart's loading sign
+		if (TickerMoving()) return true;  // the news line sliding in or scrolling
 		const auto& rc = m_receipt;
 		if (rc.state == 0 && (rc.open || m_tab == kTabDepot)) return true;  // spinner, moving bar, placeholder row
 		if (rc.open && rc.state > 0 && m_host.NowMs() - rc.resolved < 1200) return true;  // the tick / cross drawing in
@@ -654,6 +674,7 @@ namespace Mammon
 					StopTickIfIdle();
 					return 0;
 				}
+				if (m_settings.ticker) StepTicker();
 				const int  minute = int(std::floor(m_market->Time() * 60.0));
 				const bool toastEnded = !m_toast.empty() && m_host.NowMs() >= m_toastUntil;
 				if (toastEnded) m_toast.clear();

@@ -113,6 +113,16 @@ namespace Mammon
 		virtual bool TakeTrade(TradeNotice& /*a_out*/) { return false; }
 		// everything the screens need has come (prices and names); a_done / a_total: how far loading is
 		virtual bool Loaded() const { return true; }
+		// the exchange's own news, newest first (live only)
+		struct Headline
+		{
+			std::string text;
+			double      move = 0;  // what it did to the price, as a fraction
+			bool        world = false;
+			int         company = -1;
+		};
+		virtual std::vector<Headline> Headlines() const { return {}; }
+		virtual int                   CloseHour() const { return kCloseHour; }
 		// how long the first prices have been asked for without an answer (ms), or -1
 		virtual int64_t FirstWait() const { return -1; }
 		// whether the chart of this company and range has its data (else it is still being fetched)

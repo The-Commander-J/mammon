@@ -252,7 +252,8 @@ namespace
 					prices[i] * 0.97, prices[i], 2.0, held[i], cost[i], int(i % 8), int(100 + i), 100000, prices[i]);
 				out.push_back(buf);
 			}
-			out.insert(out.end(), { "", "", "", "" });
+			// two headlines: one on a company (stable 101), one on the whole market (a world event)
+			out.insert(out.end(), { "40,2,101,200,40,3,-1,1003", "-0.05,0.02", "", "" });
 			return out;
 		}
 	};
@@ -289,6 +290,11 @@ namespace
 				else v.push_back(p);
 			}
 			queue.push_back([a_stable, a_kind, a_count, v](SsseMarket& m) { m.OnHistory(a_stable, a_kind, a_count, v); });
+			return true;
+		}
+		bool AskHeadline(int a_id, int a_target, const std::string& a_subject) override
+		{
+			queue.push_back([a_id, a_target, a_subject](SsseMarket& m) { m.OnHeadline(a_id, a_target, "Headline " + std::to_string(a_id) + " on " + a_subject); });
 			return true;
 		}
 		bool AskTrade(int a_index, int a_stable, int a_qty) override
@@ -333,6 +339,7 @@ namespace
 		CHECK(s.rows.size() == 6);
 		CHECK(s.market.size() == 22);
 		CHECK(s.rows[1].held == 5 && s.rows[1].stable == 101);
+		CHECK(s.news.size() == 2 && s.news[0].target == 101 && s.news[0].id == 200 && s.news[1].target == -1 && s.news[1].mag > 0);
 		auto bad = mod.Snapshot();
 		bad[0] = "2,1,1";
 		CHECK(!ParseSnapshot(bad, s));
@@ -508,6 +515,24 @@ namespace
 		CHECK(host.global.count("cache.ssse") == 1);
 		CHECK(app.GetMarket().Companies().size() == 6);
 		CHECK(app.GetMarket().Companies()[1].name == "Nova Galactic");
+		for (int i = 0; i < 6; ++i) {
+			host.now += 500;
+			app.OnEvent(t);
+		}
+		{
+			const auto heads = app.GetMarket().Headlines();
+			CHECK(heads.size() == 2);
+			CHECK(!heads.empty() && heads[0].text == "Headline 200 on Nova Galactic" && heads[0].company == 1 && heads[0].move < 0);
+			CHECK(heads.size() == 2 && heads[1].world && heads[1].text == "Headline 1003 on the market");
+		}
+		// the news line: one item after another
+		for (int k = 0; k < 6; ++k) {
+			Save(app.Render(), "live_636x566_8_ticker_" + std::to_string(k));
+			for (int i = 0; i < 16; ++i) {
+				host.now += 500;
+				app.OnEvent(t);
+			}
+		}
 		Save(app.Render(), "live_636x566_1_depot");
 		// buy two of the selected company from the "all" tab
 		Event k;

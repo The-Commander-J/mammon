@@ -31,8 +31,15 @@ namespace Mammon
 		bool   listed = true;
 	};
 
+	struct SsseNews
+	{
+		int    session = 0, slot = 0, target = -1, id = 0;  // target: a company's stable id, 100 + a sector, -1 the market
+		double mag = 0;                                    // the move it caused (log)
+	};
+
 	struct SsseSnapshot
 	{
+		std::vector<SsseNews> news;  // newest first
 		int                  serial = 0;
 		double               epoch = 0;
 		std::vector<double>  market;  // 22 numbers
@@ -58,6 +65,8 @@ namespace Mammon
 		virtual bool AskName(int a_index, int a_stable) = 0;
 		virtual bool AskHistory(int a_index, int a_stable, History a_kind, int a_count) = 0;
 		virtual bool AskTrade(int a_index, int a_stable, int a_qty) = 0;  // a_qty > 0 buys
+		// the text of a headline (X2357SSSE_Headlines.Text), with a_subject for its {co}
+		virtual bool AskHeadline(int /*a_id*/, int /*a_target*/, const std::string& /*a_subject*/) { return false; }
 		// hands the answers that came in to the market (SsseMarket::On...)
 		virtual void Drain(SsseMarket& a_market) = 0;
 	};
@@ -82,6 +91,7 @@ namespace Mammon
 		// a_code: the mod's answer to Buy / Sell (1 bought, 2 sold, 3 no money, 4 no shares, 5 quantity, 6 offline,
 		// 7 reversed, 8 closed; 0 no answer)
 		void OnTrade(int a_stable, int a_qty, int a_code);
+		void OnHeadline(int a_id, int a_target, const std::string& a_text);
 
 		// Market
 		bool        Demo() const override { return false; }
@@ -93,6 +103,8 @@ namespace Mammon
 		bool        Waiting() const override;
 		bool        TakeTrade(TradeNotice& a_out) override;
 		bool        Loaded() const override;
+		std::vector<Headline> Headlines() const override;
+		int         CloseHour() const override;
 		int64_t     FirstWait() const override;
 		bool        HistoryReady(int a_company, Range a_range) const override;
 		void        Progress(int& a_done, int& a_total) const override;
@@ -157,6 +169,8 @@ namespace Mammon
 		std::map<int, Holding>      m_holdings;
 		std::map<int, std::string>  m_names;  // by stable id
 		std::map<std::string, Series> m_series;
+		std::map<std::pair<int, int>, std::string> m_headlines;      // (id, target) -> text
+		std::map<std::pair<int, int>, int64_t>     m_askedHeadlines;
 
 		Asked                        m_askedSnap;
 		int64_t                      m_lastSnap = -1;

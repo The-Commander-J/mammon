@@ -36,6 +36,7 @@ namespace
 	constexpr const char*   kPluginFile = "x2357ssse.esm";
 	constexpr std::uint32_t kQuestLocalId = 0x833;
 	constexpr const char*   kMarketScript = "X2357SSSE_Market";
+	constexpr const char*   kHeadlineScript = "X2357SSSE_Headlines";  // global Text(Int id, String subject)
 	constexpr std::size_t   kFormTypeOffset = 0x2E;  // TESForm::formType (see the reader app)
 
 	using Args = RE::BSTThreadScrapFunction<bool(RE::BSScrapArray<RE::BSScript::Variable>&)>;
@@ -244,6 +245,37 @@ namespace
 				REX::INFO("SSSE: trade answer {}{}", code, v.is<std::int32_t>() ? "" : " (no number: canceled or failed)");
 				return [a_stable, a_qty, code](Mammon::SsseMarket& m) { m.OnTrade(a_stable, a_qty, code); };
 			});
+		}
+
+		bool AskHeadline(int a_id, int a_target, const std::string& a_subject) override
+		{
+			try {
+				const auto gameVM = RE::GameVM::GetSingleton();
+				const auto vm = gameVM ? gameVM->GetVM() : nullptr;
+				if (!vm) return false;
+				const std::string subject = a_subject;
+				const Args        args = [a_id, subject](RE::BSScrapArray<RE::BSScript::Variable>& a) {
+                    a.resize(2);
+                    a[0] = std::int32_t(a_id);
+                    a[1] = RE::BSFixedString(subject.c_str());
+                    return true;
+				};
+				RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> cb(new Callback(m_inbox, [a_id, a_target](const RE::BSScript::Variable& v) -> Answer {
+					std::string text = v.is<RE::BSFixedString>() ? std::string(RE::BSScript::get<RE::BSFixedString>(v).c_str()) : std::string();
+					static int  logged = 0;
+					if (logged < 3) {
+						++logged;
+						REX::INFO("SSSE: headline {} is \"{}\"", a_id, text);
+					}
+					return [a_id, a_target, text = std::move(text)](Mammon::SsseMarket& m) { m.OnHeadline(a_id, a_target, text); };
+				}));
+				const bool ok = vm->DispatchStaticCall(RE::BSFixedString(kHeadlineScript), RE::BSFixedString("Text"), args, cb, 0);
+				if (!ok) Warn("Text", std::string("SSSE: ") + kHeadlineScript + ".Text() was refused");
+				else if (m_first.insert("Text").second) REX::INFO("SSSE: first {}.Text() sent", kHeadlineScript);
+				return ok;
+			} catch (...) {
+				return false;
+			}
 		}
 
 		void Drain(Mammon::SsseMarket& a_market) override

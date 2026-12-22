@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.5.3";
+	inline constexpr const char* kVersion = "0.5.4";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -172,6 +172,18 @@ namespace Mammon
 		void DrawReceipt(Canvas& c, const Theme& t, const Layout& g);
 		void DrawPendingRow(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawTicker(Canvas& c, const Theme& t, const Layout& g);
+
+		// the news line: one item at a time, sliding in; a long one scrolls through before the next
+		struct TickerItem
+		{
+			std::string text;
+			double      move = 0;
+			bool        hasMove = false;
+			int         kind = 0;  // 0 exchange news, 1 portfolio, 2 market, 3 movers
+		};
+		std::vector<TickerItem> TickerItems() const;
+		bool                    TickerMoving() const;  // sliding in or scrolling
+		void                    StepTicker();          // on to the next item when this one has had its time
 		void DrawPrompts(Canvas& c, const Theme& t, const Layout& g);
 		void DrawLoading(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawEmpty(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, const std::string& a_text);
@@ -199,6 +211,9 @@ namespace Mammon
 		std::string m_toast;
 		bool        m_toastError = false;
 		int64_t     m_toastUntil = 0;
+		std::size_t m_tickerIdx = 0;
+		int64_t     m_tickerAt = 0, m_tickerLen = 0;  // when the item came, how long it stays (ms)
+		int         m_tickerOverflow = 0;             // pixels the item is wider than the line
 		int         m_drawnMinute = -1;
 		int         m_rowsVisible = 6;
 	};

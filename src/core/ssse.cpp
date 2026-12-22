@@ -1,5 +1,6 @@
 #include "core/ssse.h"
 
+#include "core/text.h"
 #include "core/util.h"
 
 #include <cctype>
@@ -79,6 +80,15 @@ namespace Mammon
 			if (r.sector < 0 || r.sector >= kSectors || r.stable < 0 || r.held < 0 || r.price < 0) return false;
 			a_out.rows.push_back(r);
 		}
+		// the news: session, slot, target, headline id (4 numbers each), then the move of each
+		std::vector<double> mags;
+		if (ParseLine(a_lines[a_lines.size() - 4], v) && ParseLine(a_lines[a_lines.size() - 3], mags) && v.size() % 4 == 0)
+			for (std::size_t k = 0; k + 3 < v.size(); k += 4) {
+				SsseNews n;
+				n.session = int(v[k]), n.slot = int(v[k + 1]), n.target = int(v[k + 2]), n.id = int(v[k + 3]);
+				n.mag = k / 4 < mags.size() ? mags[k / 4] : 0.0;
+				a_out.news.push_back(n);
+			}
 		return true;
 	}
 
@@ -361,6 +371,31 @@ namespace Mammon
 			}
 			if (m_active)
 				for (const int c : a_visible) AskHistory(c, SsseBridge::History::kIntraday, 0, a_nowMs, seriesBudget);
+			// headline texts: one at a time, the newest first
+			for (auto it = m_askedHeadlines.begin(); it != m_askedHeadlines.end();)
+				it = a_nowMs - it->second > kSeriesTimeoutMs ? m_askedHeadlines.erase(it) : std::next(it);
+			if (m_askedHeadlines.empty()) {
+				int seen = 0;
+				for (const auto& n : m_snap.news) {
+					if (n.session < 0 || ++seen > 8) continue;
+					const std::pair key{ n.id, n.target };
+					if (m_headlines.count(key)) continue;
+					std::string subject;
+					int         row = -1;
+					for (std::size_t i = 0; i < m_snap.rows.size(); ++i)
+						if (m_snap.rows[i].stable == n.target) row = int(i);
+					if (n.target == -1) subject = "the market";
+					else if (row >= 0) {
+						const auto nm = m_names.find(n.target);
+						if (nm == m_names.end()) continue;  // its name first
+						subject = nm->second;
+					} else if (n.target >= 100) subject = SectorName(Lang{ true }, n.target - 100, 1);
+					else continue;
+					m_askedHeadlines[key] = a_nowMs;
+					if (!m_bridge->AskHeadline(n.id, n.target, subject)) m_headlines[key] = "";  // not offered: never again
+					break;
+				}
+			}
 		}
 
 		const bool changed = m_changed;
@@ -599,6 +634,37 @@ namespace Mammon
 		return a_range == Range::kDay ? Find(a_company, SsseBridge::History::kIntraday, 0) != nullptr
 		                              : Find(a_company, SsseBridge::History::kCandles, 30) != nullptr;
 	}
+
+	void SsseMarket::OnHeadline(int a_id, int a_target, const std::string& a_text)
+	{
+		m_askedHeadlines.erase({ a_id, a_target });
+		std::string t = a_text;
+		while (!t.empty() && std::isspace(static_cast<unsigned char>(t.back()))) t.pop_back();
+		if (t.empty()) return;
+		m_headlines[{ a_id, a_target }] = t;
+		m_changed = true;
+	}
+
+	std::vector<Market::Headline> SsseMarket::Headlines() const
+	{
+		std::vector<Headline> out;
+		for (const auto& n : m_snap.news) {
+			if (n.session < 0) continue;  // "priced in" long ago
+			const auto it = m_headlines.find({ n.id, n.target });
+			if (it == m_headlines.end() || it->second.empty()) continue;
+			Headline h;
+			h.text = it->second;
+			h.move = std::exp(n.mag) - 1.0;
+			h.world = n.id >= 1000 && n.id < 1200;
+			for (std::size_t i = 0; i < m_snap.rows.size(); ++i)
+				if (m_snap.rows[i].stable == n.target) h.company = int(i);
+			out.push_back(std::move(h));
+			if (out.size() >= 8) break;
+		}
+		return out;
+	}
+
+	int SsseMarket::CloseHour() const { return m_have ? int(M(3)) : kCloseHour; }
 
 	bool SsseMarket::Loaded() const
 	{

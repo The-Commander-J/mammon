@@ -35,7 +35,7 @@ namespace Mammon
 		kSent, kErrOffline, kErrRejected, kErrQty, kConnecting, kOffline, kWaitMarket, kOfflineText, kLiveNote,
 		kRcTitle, kRcNo, kRcRunning, kRcDone, kRcFailed, kRcSecurity, kRcPrice, kRcTime, kRcVenue, kRcNoteRunning, kRcNoteDone,
 		kRcNoteFailed, kKeyClose, kPendingRow, kRcWaited,
-		kLoadTitle, kLoadConnect, kLoadNames, kLoadHint, kOptStyle, kOptStyleSub, kStyleLine, kStyleCandles, kLoadPrices, kLoadSeconds, kChartLoading, kOptLogos, kOptLogosSub, kLogoColor, kLogoMono, kOptEnter, kKeyOpenOpt,
+		kLoadTitle, kLoadConnect, kLoadNames, kLoadHint, kOptStyle, kOptStyleSub, kStyleLine, kStyleCandles, kTickWorld, kTickDepot, kTickOpen, kTickClosed, kTickBreadth, kTickHigh, kTickLow, kFlavorUp1, kFlavorUp2, kFlavorUp3, kFlavorDown1, kFlavorDown2, kFlavorDown3, kLoadPrices, kLoadSeconds, kChartLoading, kOptLogos, kOptLogosSub, kLogoColor, kLogoMono, kOptEnter, kKeyOpenOpt,
 	};
 
 	struct Lang

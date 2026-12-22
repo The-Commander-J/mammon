@@ -832,6 +832,112 @@ namespace Mammon
 		}
 	}
 
+	std::vector<App::TickerItem> App::TickerItems() const
+	{
+		const Lang  l = L();
+		const auto& cos = m_market->Companies();
+		auto        fmt = [](const char* a_tpl, const std::string& a_s) {
+            char buf[256];
+            std::snprintf(buf, sizeof(buf), a_tpl, a_s.c_str());
+            return std::string(buf);
+		};
+		std::vector<TickerItem> news, movers, depot, market;
+
+		// the exchange's own headlines (live), or a few words on the big movers (demo)
+		for (const auto& h : m_market->Headlines()) {
+			TickerItem it;
+			it.text = (h.world ? std::string(Tr(l, S::kTickWorld)) + "  " : std::string()) + h.text;
+			it.move = h.move * 100.0;
+			it.hasMove = std::fabs(it.move) >= 0.05;
+			news.push_back(std::move(it));
+		}
+		const auto big = m_market->Movers(4);
+		if (m_market->Demo()) {
+			const int day = int(std::floor(m_market->Time() / 24.0));
+			for (std::size_t k = 0; k < big.size() && k < 3; ++k) {
+				const auto [ci, pct] = big[k];
+				if (std::fabs(pct) < 1.0) continue;
+				const S ups[3] = { S::kFlavorUp1, S::kFlavorUp2, S::kFlavorUp3 }, downs[3] = { S::kFlavorDown1, S::kFlavorDown2, S::kFlavorDown3 };
+				const int pick = (ci * 7 + day * 3) % 3;
+				TickerItem it;
+				it.text = fmt(Tr(l, pct >= 0 ? ups[pick] : downs[pick]), cos[std::size_t(ci)].name);
+				it.move = pct, it.hasMove = true;
+				news.push_back(std::move(it));
+			}
+		}
+		// the big movers
+		for (const auto& [ci, pct] : big) {
+			TickerItem it;
+			it.text = cos[std::size_t(ci)].name;
+			it.move = pct, it.hasMove = true, it.kind = 3;
+			movers.push_back(std::move(it));
+		}
+		// the portfolio: the largest positions
+		{
+			std::vector<std::pair<double, int>> pos;
+			for (const auto& [ci, hd] : m_market->Holdings())
+				if (hd.qty > 0 && ci >= 0 && ci < int(cos.size())) pos.emplace_back(m_market->QuoteOf(ci).price * hd.qty, ci);
+			std::sort(pos.rbegin(), pos.rend());
+			for (std::size_t k = 0; k < pos.size() && k < 3; ++k) {
+				TickerItem it;
+				it.text = fmt(Tr(l, S::kTickDepot), cos[std::size_t(pos[k].second)].name);
+				it.move = m_market->QuoteOf(pos[k].second).ChangePct(), it.hasMove = true, it.kind = 1;
+				depot.push_back(std::move(it));
+			}
+		}
+		// the market: open or closed, how many rose, day highs and lows
+		{
+			TickerItem it;
+			it.kind = 2;
+			char buf[200];
+			if (m_market->IsOpen()) {
+				std::snprintf(buf, sizeof(buf), Tr(l, S::kTickOpen), Clock(m_market->CloseHour(), 0).c_str());
+			} else {
+				const double until = m_market->UntilOpen();
+				char         in[48];
+				std::snprintf(in, sizeof(in), Tr(l, S::kOpensIn), int(until), int((until - std::floor(until)) * 60.0));
+				std::snprintf(buf, sizeof(buf), Tr(l, S::kTickClosed), in);
+			}
+			it.text = buf;
+			market.push_back(it);
+			int up = 0, down = 0;
+			for (int i = 0; i < int(cos.size()); ++i) {
+				const double p = m_market->QuoteOf(i).ChangePct();
+				up += p >= 0.05 ? 1 : 0, down += p <= -0.05 ? 1 : 0;
+			}
+			if (up + down > 0) {
+				std::snprintf(buf, sizeof(buf), Tr(l, S::kTickBreadth), up, down);
+				it.text = buf;
+				market.push_back(it);
+			}
+			int marks = 0;
+			for (int i = 0; i < int(cos.size()) && marks < 2; ++i) {
+				const auto q = m_market->QuoteOf(i);
+				const double p = q.ChangePct();
+				const bool   high = q.price >= q.high && p >= 1.0, low = q.price <= q.low && p <= -1.0;
+				if (!high && !low) continue;
+				it.text = fmt(Tr(l, high ? S::kTickHigh : S::kTickLow), cos[std::size_t(i)].name);
+				it.move = p, it.hasMove = true;
+				market.push_back(it);
+				it.hasMove = false;
+				++marks;
+			}
+		}
+		// mixed: news, a mover, the portfolio, the market, and again
+		std::vector<TickerItem> out;
+		std::vector<TickerItem>* groups[4] = { &news, &movers, &depot, &market };
+		std::size_t              at[4] = {};
+		for (bool any = true; any;) {
+			any = false;
+			for (int gi = 0; gi < 4; ++gi)
+				if (at[gi] < groups[gi]->size()) {
+					out.push_back((*groups[gi])[at[gi]++]);
+					any = true;
+				}
+		}
+		return out;
+	}
+
 	void App::DrawTicker(Canvas& c, const Theme& t, const Layout& g)
 	{
 		const Lang l = L();
@@ -846,21 +952,41 @@ namespace Mammon
 		const int         tw = c.SpacedWidth(tag, fs, sp) + g.S(16);
 		c.Fill(x, y, tw, h, edge);
 		c.Spaced(x + g.S(8), y + (h - int(fs * 1.2f)) / 2, tag, fs, sp, t.signTag);
-		std::string text;
+		const int avail = w - tw - g.S(16), tx = x + tw + g.S(8), ty = y + (h - g.S(14)) / 2;
 		if (toast) {
-			text = m_toast;
-		} else {
-			for (const auto& [ci, pct] : m_market->Movers(4)) {
-				if (!text.empty()) text += "  \xC2\xB7  ";
-				char buf[160];
-				const auto& name = m_market->Companies()[std::size_t(ci)].name;
-				const auto  p = Pct(l, std::fabs(pct), false);
-				std::snprintf(buf, sizeof(buf), Tr(l, pct >= 0 ? S::kUp : S::kDown), name.c_str(), p.c_str());
-				text += buf;
-			}
+			c.Text(tx, ty, c.Fit(m_toast, g.F(11), avail), g.F(11), t.signInk);
+			return;
 		}
-		const int avail = w - tw - g.S(16);
-		c.Text(x + tw + g.S(8), y + (h - g.S(14)) / 2, c.Fit(text, g.F(11), avail), g.F(11), t.signInk);
+		const auto items = TickerItems();
+		if (items.empty()) return;
+		const auto&       it = items[m_tickerIdx % items.size()];
+		const std::string mv = it.hasMove ? std::string(it.move >= 0 ? "\xE2\x96\xB2 " : "\xE2\x96\xBC ") + Pct(l, std::fabs(it.move), false) : std::string();
+		const std::string dot = it.kind == 0 ? "\xE2\x97\x8F " : "";
+		const int         dw = dot.empty() ? 0 : c.TextWidth(dot, g.F(11));
+		const int         textW = dw + c.TextWidth(it.text, g.F(11)) + (mv.empty() ? 0 : g.S(10) + c.TextWidth(mv, g.F(11)));
+		m_tickerOverflow = std::max(0, textW - avail);
+		m_tickerLen = 6000 + (m_tickerOverflow > 0 ? 3000 + int64_t(m_tickerOverflow) * 1000 / 45 : 0);
+
+		// slide in from below, then (when too long) scroll through after a pause
+		const int64_t el = m_host.NowMs() - m_tickerAt;
+		const float   in = std::clamp(float(el) / 400.0f, 0.0f, 1.0f);
+		const float   ease = 1.0f - (1.0f - in) * (1.0f - in);
+		const int     dy = int((1.0f - ease) * float(h));
+		const int     shift = m_tickerOverflow > 0 ? int(std::clamp(float(el - 1500) * 0.045f, 0.0f, float(m_tickerOverflow))) : 0;
+		c.Clip(y + std::max(1, g.S(2)), y + h - std::max(1, g.S(2)));
+		int px = tx - shift;
+		const int py = ty + dy;
+		if (!dot.empty()) px += c.Text(px, py, dot, g.F(11), t.signEdge, ease);
+		px += c.Text(px, py, it.text, g.F(11), t.signInk, ease);
+		if (!mv.empty()) c.Text(px + g.S(10), py, mv, g.F(11), it.move >= 0 ? Hex(0x7BE495) : Hex(0xFF9A80), ease);
+		c.NoClip();
+		// the tag stays on top of a scrolling line
+		if (shift > 0) {
+			c.Fill(x, y, tw + g.S(8), h, bg);
+			c.Frame(x, y, w, h, std::max(1, g.S(2)), edge);
+			c.Fill(x, y, tw, h, edge);
+			c.Spaced(x + g.S(8), y + (h - int(fs * 1.2f)) / 2, tag, fs, sp, t.signTag);
+		}
 	}
 
 	void App::DrawPrompts(Canvas& c, const Theme& t, const Layout& g)
