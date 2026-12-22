@@ -99,26 +99,24 @@ namespace Mammon
 			const uint8_t* mask;
 			int            w, h;
 		};
-		std::optional<BrandPic> BrandMask(const std::string& a_company)
+		std::optional<BrandPic> BrandMask(const std::string& a_company, bool a_dark)
 		{
-			const auto key = [](std::string_view a_s) {
-				std::string k;
-				for (const char ch : a_s)
-					if (std::isalnum(static_cast<unsigned char>(ch))) k += char(std::tolower(static_cast<unsigned char>(ch)));
-				return k;
-			};
-			static std::map<std::string, int>                  found;
+			static std::map<std::pair<std::string, bool>, int> found;
 			static std::vector<std::vector<uint8_t>>           masks(std::size(kBrandLogos));
-			const std::string                                  name = key(a_company);
-			auto                                               it = found.find(name);
+			const std::string                                  name = BrandKey(a_company);
+			auto                                               it = found.find({ name, a_dark });
 			if (it == found.end()) {
-				int best = -1;
+				// the longest logo name the company name starts with; in the dark look a logo made for it wins
+				int         best = -1, bestLook = -1;
 				std::size_t bestLen = 0;
 				for (std::size_t i = 0; i < std::size(kBrandLogos); ++i) {
-					const std::string k = key(kBrandLogos[i].name);
-					if (!k.empty() && name.starts_with(k) && k.size() > bestLen) best = int(i), bestLen = k.size();
+					const auto& b = kBrandLogos[i];
+					if (b.look == 2 && !a_dark) continue;
+					const std::string k = BrandKey(b.name);
+					if (k.empty() || !name.starts_with(k)) continue;
+					if (k.size() > bestLen || (k.size() == bestLen && b.look > bestLook)) best = int(i), bestLen = k.size(), bestLook = b.look;
 				}
-				it = found.emplace(name, best).first;
+				it = found.emplace(std::pair{ name, a_dark }, best).first;
 			}
 			if (it->second < 0) return std::nullopt;
 			auto&       m = masks[std::size_t(it->second)];
@@ -461,7 +459,7 @@ namespace Mammon
 		// the company's logo, top right, as large as the space beside the name and the price allows:
 		// multiplied onto the panel (white and clear parts vanish, black becomes ink). The name is never cut for it.
 		const Image* color = m_settings.colorLogos ? BrandColor(co.name, t.dark) : nullptr;
-		auto         pic = BrandMask(co.name);
+		auto         pic = BrandMask(co.name, t.dark);
 		if (color) pic = BrandPic{ nullptr, color->w, color->h };
 		if (pic) {
 			const int   priceW = c.TextWidth(Credits(l, q.price), g.F(26)) + g.S(20) +

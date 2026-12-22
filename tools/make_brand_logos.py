@@ -1,4 +1,4 @@
-"""Turns the company logos in tools/brand-logos/*.png (dark marks on white or transparent) into
+"""Turns the company logos (and <Name>_w.png: light marks, for the dark look only) in tools/brand-logos/*.png (dark marks on white or transparent) into
 src/core/brand_logos.h: one ink mask per company, run-length coded.
 
 The mask is what a "multiply" blend leaves: white (and transparent) adds nothing, black is full ink,
@@ -15,7 +15,7 @@ W, H = 131, 81
 FLOOR = 10  # anything this close to white counts as white (clears faint smudges around the marks)
 
 
-def mask_of(path):
+def mask_of(path, light_marks=False):
     im = Image.open(path).convert("RGBA")
     if im.size != (W, H):
         im.thumbnail((W, H), Image.LANCZOS)
@@ -27,7 +27,8 @@ def mask_of(path):
     for i in range(0, len(px), 4):
         r, g, b, a = px[i], px[i + 1], px[i + 2], px[i + 3]
         lum = (299 * r + 587 * g + 114 * b) // 1000
-        d = max(0, (255 - lum) - FLOOR) * 255 // (255 - FLOOR)
+        ink = lum if light_marks else 255 - lum  # <Name>_w.png: light marks for the dark look
+        d = max(0, ink - FLOOR) * 255 // (255 - FLOOR)
         out.append(d * a // 255)
     # cut away the empty margins, so every logo can be drawn as large as its own marks allow
     rows = [y for y in range(H) if max(out[y * W:(y + 1) * W]) > 8]
@@ -51,11 +52,14 @@ def runs_of(data):
 
 arrays, table = [], []
 for k, path in enumerate(sorted(SRC.glob("*.png"))):
-    w, h, data = mask_of(path)
+    stem, look = path.stem, 0
+    if stem.endswith("_w"):
+        stem, look = stem[:-2], 2
+    w, h, data = mask_of(path, look == 2)
     flat = runs_of(data)
     body = "\n".join("\t\t" + ", ".join(str(x) for x in flat[j:j + 24]) + "," for j in range(0, len(flat), 24))
     arrays.append(f"\tinline constexpr uint8_t kBrandRuns{k}[] = {{\n{body}\n\t}};")
-    table.append(f'\t\t{{ "{path.stem}", {w}, {h}, kBrandRuns{k}, sizeof(kBrandRuns{k}) }},')
+    table.append(f'\t\t{{ "{stem}", {look}, {w}, {h}, kBrandRuns{k}, sizeof(kBrandRuns{k}) }},')
 
 out = f"""// Company logos as ink masks, cut to their marks, run-length coded as (value, count) pairs.
 // Made by tools/make_brand_logos.py from tools/brand-logos/*.png; do not edit.
@@ -72,6 +76,7 @@ namespace Mammon
 	struct BrandLogo
 	{{
 		const char*    name;
+		int            look;  // 0 both looks, 2 the dark look only (<Name>_w.png: light marks on clear)
 		int            w, h;
 		const uint8_t* runs;
 		std::size_t    size;
