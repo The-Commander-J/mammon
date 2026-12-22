@@ -474,7 +474,8 @@ namespace Mammon
 				return a_w <= 0 || a_h <= 0 ? 0.0f : std::min({ float(a_w) / float(pic->w), float(a_h) / float(pic->h), g.F(2.0f) });
 			};
 			// beside the name: within the name row, or reaching down beside the price where that leaves room
-			const float kName = std::max(fit(std::min(half, iw - nameW - gap), nameH),
+			// (the price's digits start a little below the top of their row: a flat logo may hang a few pixels into it)
+			const float kName = std::max(fit(std::min(half, iw - nameW - gap), nameH + g.S(10)),
 				fit(std::min(half, iw - std::max(nameW, priceW) - gap), nameH + priceH));
 			// one row down, beside the price
 			const float kPrice = fit(std::min(half, iw - priceW - gap), priceH);
