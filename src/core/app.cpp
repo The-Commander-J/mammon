@@ -337,10 +337,19 @@ namespace Mammon
 		return !m_market->Demo() && m_market->State() != MarketState::kOffline && !m_market->Loaded();
 	}
 
+	bool App::ChartLoading() const
+	{
+		if (m_tab == kTabOptions || m_market->Demo() || Loading()) return false;
+		const int c = Selected();
+		const int range = m_detail ? m_detailRange : m_settings.range;
+		return c >= 0 && !m_market->HistoryReady(c, Range(range));
+	}
+
 	bool App::Animating() const
 	{
 		if (!m_shown) return false;
 		if (Loading() && m_tab != kTabOptions) return true;
+		if (ChartLoading()) return true;  // the chart's loading sign
 		const auto& rc = m_receipt;
 		if (rc.state == 0 && (rc.open || m_tab == kTabDepot)) return true;  // spinner, moving bar, placeholder row
 		if (rc.open && rc.state > 0 && m_host.NowMs() - rc.resolved < 1200) return true;  // the tick / cross drawing in

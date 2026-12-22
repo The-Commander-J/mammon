@@ -113,6 +113,10 @@ namespace Mammon
 		virtual bool TakeTrade(TradeNotice& /*a_out*/) { return false; }
 		// everything the screens need has come (prices and names); a_done / a_total: how far loading is
 		virtual bool Loaded() const { return true; }
+		// how long the first prices have been asked for without an answer (ms), or -1
+		virtual int64_t FirstWait() const { return -1; }
+		// whether the chart of this company and range has its data (else it is still being fetched)
+		virtual bool HistoryReady(int /*a_company*/, Range /*a_range*/) const { return true; }
 		virtual void Progress(int& a_done, int& a_total) const { a_done = a_total = 1; }
 		// false while the app is closed: the market stops asking for news once it has what it needs
 		virtual void SetActive(bool /*a_on*/) {}

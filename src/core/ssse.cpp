@@ -305,7 +305,7 @@ namespace Mammon
 		m_bridge->Drain(*this);
 
 		// answers that did not come
-		if (m_askedSnap.on && a_nowMs - m_askedSnap.at > kTimeoutMs) {
+		if (m_askedSnap.on && a_nowMs - m_askedSnap.at > (m_have ? kSnapTimeoutMs : kFirstTimeoutMs)) {
 			m_askedSnap.on = false;
 			if (!m_have) {
 				m_failed = true;
@@ -313,7 +313,7 @@ namespace Mammon
 			}
 		}
 		for (auto it = m_askedNames.begin(); it != m_askedNames.end();) it = a_nowMs - it->second > kTimeoutMs ? m_askedNames.erase(it) : std::next(it);
-		for (auto it = m_askedSeries.begin(); it != m_askedSeries.end();) it = a_nowMs - it->second > kTimeoutMs ? m_askedSeries.erase(it) : std::next(it);
+		for (auto it = m_askedSeries.begin(); it != m_askedSeries.end();) it = a_nowMs - it->second > kSeriesTimeoutMs ? m_askedSeries.erase(it) : std::next(it);
 		if (m_pending.on && a_nowMs - m_pending.at > kTradeTimeoutMs) OnTrade(m_pending.stable, m_pending.qty, -1);
 
 		// While an order waits, ask nothing else: the mod's market runs one call at a time, and the order should not
@@ -589,6 +589,15 @@ namespace Mammon
 			c.low = std::min(c.low, q.price);
 		}
 		return out;
+	}
+
+	int64_t SsseMarket::FirstWait() const { return !m_have && m_askedSnap.on ? std::max<int64_t>(0, m_now - m_askedSnap.at) : -1; }
+
+	bool SsseMarket::HistoryReady(int a_company, Range a_range) const
+	{
+		if (!m_have) return false;
+		return a_range == Range::kDay ? Find(a_company, SsseBridge::History::kIntraday, 0) != nullptr
+		                              : Find(a_company, SsseBridge::History::kCandles, 30) != nullptr;
 	}
 
 	bool SsseMarket::Loaded() const

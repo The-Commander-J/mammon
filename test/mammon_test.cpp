@@ -466,6 +466,10 @@ namespace
 		q.Poll(1000, {});
 		CHECK(q.State() == MarketState::kConnecting);
 		q.Poll(1000 + SsseMarket::kTimeoutMs + 1, {});
+		CHECK(q.State() == MarketState::kConnecting);  // a slow first answer is waited for
+		CHECK(q.FirstWait() == SsseMarket::kTimeoutMs + 1);
+		CHECK(!q.HistoryReady(0, Range::kDay));
+		q.Poll(1000 + SsseMarket::kFirstTimeoutMs + 1, {});
 		CHECK(q.State() == MarketState::kOffline);
 		CHECK(q.Trade(0, 1).code == TradeResult::kOffline);
 	}

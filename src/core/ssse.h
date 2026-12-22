@@ -66,7 +66,11 @@ namespace Mammon
 	{
 	public:
 		static constexpr int64_t kRefreshMs = 15000;  // a new snapshot this often while the app is open
-		static constexpr int64_t kTimeoutMs = 15000;  // an answer that did not come by then is given up
+		static constexpr int64_t kTimeoutMs = 15000;         // a name that did not come by then is asked again
+		static constexpr int64_t kSeriesTimeoutMs = 90000;   // a chart that did not come by then is asked again
+		static constexpr int64_t kSnapTimeoutMs = 120000;    // a snapshot that did not come by then is asked again
+		// the first prices: after loading, the mod's market can be busy for minutes; offline only after this long
+		static constexpr int64_t kFirstTimeoutMs = 300000;
 		static constexpr int64_t kTradeTimeoutMs = 120000;  // the mod's Buy / Sell can take a minute
 
 		explicit SsseMarket(std::unique_ptr<SsseBridge> a_bridge);
@@ -89,6 +93,8 @@ namespace Mammon
 		bool        Waiting() const override;
 		bool        TakeTrade(TradeNotice& a_out) override;
 		bool        Loaded() const override;
+		int64_t     FirstWait() const override;
+		bool        HistoryReady(int a_company, Range a_range) const override;
 		void        Progress(int& a_done, int& a_total) const override;
 		void        SetActive(bool a_on) override { m_active = a_on; }
 		std::string Cache() const override;

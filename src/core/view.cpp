@@ -94,6 +94,8 @@ namespace Mammon
 		}
 
 		// the company's logo as an ink mask, or nullptr when there is none (see brand_logos.h)
+		void Spinner(Canvas& c, float cx, float cy, float r, float dot, int64_t a_ms, Rgb col);
+
 		struct BrandPic
 		{
 			const uint8_t* mask;
@@ -544,7 +546,30 @@ namespace Mammon
 		const int  bottomBlock = g.S(open ? 108 : 150);
 		const int  chartH = std::max(g.S(40), y + h - yy - bottomBlock);
 		const auto hist = m_settings.candles ? std::vector<double>{} : m_market->History(ci, Range(range));
-		if (m_settings.candles) {
+		if (!m_market->HistoryReady(ci, Range(range))) {
+			// still on its way from the exchange: a faint line drawing itself and a turning sign
+			(void)m_market->Candles(ci, Range(range));  // asks for the candles too
+			const int64_t now = m_host.NowMs();
+			const int     top = yy + g.S(4), ch = chartH - g.S(14);
+			for (int i = 0; i < 3; ++i) c.Fill(ix, top + i * ch / 2, iw, 1, t.ink, 0.08f);
+			const float cycle = float(now % 2600) / 2600.0f;
+			std::vector<std::pair<float, float>> pts;
+			for (int i = 0; i <= 40; ++i) {
+				const float u = float(i) / 40.0f;
+				if (u > cycle * 1.1f) break;
+				const float vv = 0.5f + 0.2f * std::sin(u * 6.1f + 0.7f) + 0.1f * std::sin(u * 15.0f);
+				pts.emplace_back(float(ix) + u * float(iw), float(top) + (1.0f - vv) * float(ch));
+			}
+			for (std::size_t i = 1; i < pts.size(); ++i) c.Line(pts[i - 1].first, pts[i - 1].second, pts[i].first, pts[i].second, g.F(1.6f), t.dim, 0.35f);
+			const std::string msg = Tr(l, S::kChartLoading);
+			const float       fs = g.F(10), sp = g.F(2);
+			const int         mw = c.SpacedWidth(msg, fs, sp) + g.S(34), mh = g.S(26);
+			const int         mx = ix + (iw - mw) / 2, my = top + (ch - mh) / 2;
+			c.Fill(mx, my, mw, mh, t.panel, 0.92f);
+			c.Frame(mx, my, mw, mh, 1, t.dark ? t.btnLine : t.line);
+			Spinner(c, float(mx) + g.F(14), float(my + mh / 2), g.F(6), g.F(1.4f), now, t.dark ? t.cyan : t.accentDark);
+			c.Spaced(mx + g.S(26), my + (mh - int(fs * 1.2f)) / 2, msg, fs, sp, t.dim);
+		} else if (m_settings.candles) {
 			// candles: a wick from low to high, a body from open to close; green when it closed higher
 			const auto cs = m_market->Candles(ci, Range(range));
 			if (!cs.empty()) {
@@ -573,8 +598,7 @@ namespace Mammon
 					c.Fill(int(cxk - bw / 2), int(y0), std::max(1, int(bw)), std::max(1, int(y1 - y0)), col);
 				}
 			}
-		}
-		if (!hist.empty()) {
+		} else if (!hist.empty()) {
 			auto [lo, hi] = std::minmax_element(hist.begin(), hist.end());
 			double loV = *lo, hiV = *hi;
 			const double padV = std::max(1.0, (hiV - loV) * 0.12);
@@ -1263,14 +1287,27 @@ namespace Mammon
             c.Text(ix + g.S(26), yy, a_text, g.F(13), a_done ? t.dim : t.ink);
             yy += g.S(24);
 		};
-		step(connected, !connected, Tr(l, S::kLoadConnect));
+		const int64_t wait = m_market->FirstWait();
+		const bool    asked = connected || wait >= 0;
+		step(asked, !asked, Tr(l, S::kLoadConnect));
+		std::string prices = Tr(l, S::kLoadPrices);
+		if (!connected && wait >= 0) {
+			char buf[48];
+			std::snprintf(buf, sizeof(buf), Tr(l, S::kLoadSeconds), int(wait / 1000));
+			prices += std::string("  \xC2\xB7  ") + buf;
+		}
+		step(connected, asked && !connected, prices);
 		const int names = std::max(0, done - (connected ? 1 : 0)), all = std::max(1, total - 1);
 		step(connected && done >= total, connected, std::string(Tr(l, S::kLoadNames)) + (connected ? "  " + std::to_string(names) + " / " + std::to_string(all) : ""));
 		yy += g.S(6);
 
-		// the bar: how far, with a light running along it
+		// the bar: the wait for the first prices fills the first half (slower and slower, it cannot know how long),
+		// the names the second half
 		const int   barH = std::max(4, g.S(6));
-		const float frac = std::clamp(float(done) / float(std::max(1, total)), 0.0f, 1.0f);
+		float       frac = 0.03f;
+		if (connected) frac = 0.5f + 0.5f * float(names) / float(all);
+		else if (wait >= 0) frac = 0.05f + 0.45f * (1.0f - std::exp(-float(wait) / 50000.0f));
+		frac = std::clamp(frac, 0.0f, 1.0f);
 		c.Fill(ix, yy, iw, barH, t.dark ? Hex(0x17301C) : Hex(0xB9C1BC));
 		const int fw = std::max(g.S(6), int(float(iw) * std::max(0.04f, frac)));
 		c.HGradient(ix, yy, fw, barH, t.accentDark, t.accent);

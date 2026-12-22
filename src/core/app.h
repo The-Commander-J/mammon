@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.5.1";
+	inline constexpr const char* kVersion = "0.5.2";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -98,6 +98,7 @@ namespace Mammon
 		bool            Loading() const;  // the loading screen of a market in another mod
 		int             ReceiptState() const { return m_receipt.state; }
 		bool            Animating() const;
+		bool            ChartLoading() const;  // the chart on screen still waits for its data
 		const std::set<std::string>& Watch() const { return m_watch; }
 
 		// tabs: 0 portfolio, 1 watchlist, 2 all, 3 .. 10 sectors, 11 options
