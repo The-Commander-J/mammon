@@ -436,6 +436,41 @@ namespace Mammon
 		}
 	}
 
+	void Canvas::Picture(const Image& im, int x, int y, int w, int h, bool mul, float a)
+	{
+		if (im.Empty() || w <= 0 || h <= 0) return;
+		const float sx = float(im.w) / float(w), sy = float(im.h) / float(h);
+		for (int j = 0; j < h; ++j) {
+			const int py = y + j;
+			if (py < 0 || py >= m_img.h) continue;
+			const float fy0 = float(j) * sy, fy1 = std::max(fy0 + 1e-3f, float(j + 1) * sy);
+			for (int i = 0; i < w; ++i) {
+				const int px = x + i;
+				if (px < 0 || px >= m_img.w) continue;
+				// area average with the colours weighted by their cover (no dark fringes from see-through pixels)
+				const float fx0 = float(i) * sx, fx1 = std::max(fx0 + 1e-3f, float(i + 1) * sx);
+				float       r = 0, g = 0, b = 0, cov = 0, area = 0;
+				for (int yy = int(fy0); yy < std::min(im.h, int(std::ceil(fy1))); ++yy) {
+					const float wy = std::min(fy1, float(yy + 1)) - std::max(fy0, float(yy));
+					for (int xx = int(fx0); xx < std::min(im.w, int(std::ceil(fx1))); ++xx) {
+						const float    wx = std::min(fx1, float(xx + 1)) - std::max(fx0, float(xx));
+						const uint8_t* s = &im.rgba[(std::size_t(yy) * std::size_t(im.w) + std::size_t(xx)) * 4];
+						const float    k = wx * wy * float(s[3]) / 255.0f;
+						r += float(s[0]) * k, g += float(s[1]) * k, b += float(s[2]) * k, cov += k;
+						area += wx * wy;
+					}
+				}
+				if (area <= 0 || cov <= 0) continue;
+				Rgb c{ uint8_t(std::lround(r / cov)), uint8_t(std::lround(g / cov)), uint8_t(std::lround(b / cov)) };
+				if (mul) {
+					const uint8_t* d = &m_img.rgba[(std::size_t(py) * std::size_t(m_img.w) + std::size_t(px)) * 4];
+					c = { uint8_t(int(d[0]) * c.r / 255), uint8_t(int(d[1]) * c.g / 255), uint8_t(int(d[2]) * c.b / 255) };
+				}
+				Blend(px, py, c, a * cov / area);
+			}
+		}
+	}
+
 	void Canvas::Mask(const uint8_t* m, int mw, int mh, int x, int y, int w, int h, Rgb c, float a)
 	{
 		if (!m || mw <= 0 || mh <= 0 || w <= 0 || h <= 0) return;

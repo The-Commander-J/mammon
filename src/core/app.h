@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.4.5";
+	inline constexpr const char* kVersion = "0.4.6";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -69,6 +69,7 @@ namespace Mammon
 		bool widget = true;
 		int  range = 0;     // chart: 0 day, 1 week, 2 month
 		bool candles = false;  // chart style: line or candles
+		bool colorLogos = true;  // company logos in colour (else in the text colour)
 
 		std::string Save() const;
 		void        Load(const std::string& a_text);

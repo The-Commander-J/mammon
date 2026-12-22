@@ -44,8 +44,8 @@ namespace Mammon
 	std::string Settings::Save() const
 	{
 		char buf[128];
-		std::snprintf(buf, sizeof(buf), "dark=%d;lang=%d;start=%d;ticker=%d;widget=%d;range=%d;candles=%d", dark ? 1 : 0, language, start,
-			ticker ? 1 : 0, widget ? 1 : 0, range, candles ? 1 : 0);
+		std::snprintf(buf, sizeof(buf), "dark=%d;lang=%d;start=%d;ticker=%d;widget=%d;range=%d;candles=%d;logos=%d", dark ? 1 : 0,
+			language, start, ticker ? 1 : 0, widget ? 1 : 0, range, candles ? 1 : 0, colorLogos ? 1 : 0);
 		return buf;
 	}
 
@@ -63,6 +63,7 @@ namespace Mammon
 			else if (key == "widget") widget = v != 0;
 			else if (key == "range") range = std::clamp(v, 0, 2);
 			else if (key == "candles") candles = v != 0;
+			else if (key == "logos") colorLogos = v != 0;
 		}
 	}
 
@@ -464,7 +465,7 @@ namespace Mammon
 
 	bool App::KeyOptions(int a_key)
 	{
-		const int kRows = m_market->Demo() ? 8 : 7;  // theme, language, start, chart range, chart style, ticker, widget, reset (demo)
+		const int kRows = m_market->Demo() ? 9 : 8;  // theme, language, start, chart range, chart style, logos, ticker, widget, reset (demo)
 		if (!m_optEntered) {
 			// only the tab is chosen: Left / Right go on to the next tab, Enter or Down open the list
 			switch (a_key) {
@@ -497,8 +498,9 @@ namespace Mammon
 				case 2: s.start = std::clamp(s.start + d, 0, 2); break;
 				case 3: s.range = std::clamp(s.range + d, 0, 2); break;
 				case 4: s.candles = d > 0; break;
-				case 5: s.ticker = d < 0; break;
-				case 6: s.widget = d < 0; break;
+				case 5: s.colorLogos = d < 0; break;
+				case 6: s.ticker = d < 0; break;
+				case 7: s.widget = d < 0; break;
 				default: return true;  // the reset row takes Enter only
 				}
 				SaveSettings();
@@ -506,7 +508,7 @@ namespace Mammon
 				return true;
 			}
 		case kEnter:
-			if (m_optRow == 7 && m_market->Demo()) {
+			if (m_optRow == 8 && m_market->Demo()) {
 				const Lang l = L();
 				m_host.Dialog("reset", Tr(l, S::kResetTitle), Tr(l, S::kResetText), Tr(l, S::kResetYes), Tr(l, S::kResetNo));
 			}

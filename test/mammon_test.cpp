@@ -6,6 +6,7 @@
 // Exit code 0 = all passed.
 
 #include "core/app.h"
+#include "core/brand.h"
 #include "core/ssse.h"
 #include "core/util.h"
 
@@ -107,6 +108,17 @@ namespace
 	{
 		const auto p = g_scratch / (name + ".png");
 		stbi_write_png(Utf8(p).c_str(), im.w, im.h, 4, im.rgba.data(), im.w * 4);
+	}
+
+	void TestBrands()
+	{
+		// coloured logos: one for both looks, one per look, one for the dark look only
+		CHECK(BrandColor("Deimos Staryards", false) && BrandColor("Deimos Staryards", true));
+		CHECK(BrandColor("Amun Dunn", false) != BrandColor("Amun Dunn", true));
+		CHECK(!BrandColor("Deep Core", false) && BrandColor("Deep Core", true));
+		CHECK(BrandColor("Tranquilitea", false) && !BrandColor("Helium Consortium", false));
+		const Image* d = BrandColor("Deimos Staryards", false);
+		CHECK(d && d->w > 10 && d->h > 10 && d->rgba.size() == std::size_t(d->w) * std::size_t(d->h) * 4);
 	}
 
 	void TestTime()
@@ -690,7 +702,7 @@ namespace
 		// reset
 		Key(app, kLeft);
 		for (int i = 0; i < 20 && app.Tab() != App::kTabOptions; ++i) Key(app, kLeft);
-		for (int i = 0; i < 8; ++i) Key(app, kDown);
+		for (int i = 0; i < 9; ++i) Key(app, kDown);
 		Key(app, kEnter);
 		CHECK(host.lastDialog == "reset");
 		Event d;
@@ -775,6 +787,7 @@ int main(int argc, char** argv)
 	SetFontSearch(fonts);
 	std::printf("fonts: %s\n", FontsLoaded() ? "loaded" : "none");
 
+	TestBrands();
 	TestTime();
 	TestMarket();
 	TestTrade();

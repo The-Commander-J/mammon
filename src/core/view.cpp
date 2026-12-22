@@ -3,6 +3,7 @@
 // kiosk) and dark ("Dark Mode", like the ATM signs). All sizes come from the 636 x 566 design, scaled to the canvas.
 
 #include "core/app.h"
+#include "core/brand.h"
 #include "core/brand_logos.h"
 #include "core/logo_data.h"
 #include "core/util.h"
@@ -459,7 +460,10 @@ namespace Mammon
 		yy += g.S(13);
 		// the company's logo, top right, as large as the space beside the name and the price allows:
 		// multiplied onto the panel (white and clear parts vanish, black becomes ink). The name is never cut for it.
-		if (const auto pic = BrandMask(co.name)) {
+		const Image* color = m_settings.colorLogos ? BrandColor(co.name, t.dark) : nullptr;
+		auto         pic = BrandMask(co.name);
+		if (color) pic = BrandPic{ nullptr, color->w, color->h };
+		if (pic) {
 			const int   priceW = c.TextWidth(Credits(l, q.price), g.F(26)) + g.S(20) +
 			                   c.TextWidth(Signed(l, q.Change()) + " (" + Pct(l, q.ChangePct()) + ")", g.F(12));
 			int chipsW = 0;  // the Day / Week / Month chips below: the logo may reach down beside them
@@ -469,7 +473,12 @@ namespace Mammon
 			const float k = std::min({ float(boxW) / float(pic->w), float(boxH) / float(pic->h), g.F(1.6f) });
 			const int   lw = int(float(pic->w) * k), lh = int(float(pic->h) * k);
 			if (lw >= g.S(36) || lh >= g.S(30))
-				c.Mask(pic->mask, pic->w, pic->h, ix + iw - lw, y + g.S(12) + (boxH - lh) / 2, lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
+			{
+				const int lx = ix + iw - lw, ly = y + g.S(12) + (boxH - lh) / 2;
+				// colour: multiplied in the standard look (white vanishes), laid on as it is in the dark look
+				if (color) c.Picture(*color, lx, ly, lw, lh, !t.dark);
+				else c.Mask(pic->mask, pic->w, pic->h, lx, ly, lw, lh, t.ink, t.dark ? 0.85f : 1.0f);
+			}
 		}
 		c.Text(ix, yy, c.Fit(co.name, g.F(18), iw), g.F(18), t.ink);
 		yy += g.S(25);
@@ -730,6 +739,7 @@ namespace Mammon
 			{ S::kOptStart, S::kOptStartSub, { Tr(l, S::kTabDepot), Tr(l, S::kTabAll), Tr(l, S::kTabWatch) }, m_settings.start },
 			{ S::kOptChart, S::kOptChartSub, { Tr(l, S::kRangeDay), Tr(l, S::kRangeWeek), Tr(l, S::kRangeMonth) }, m_settings.range },
 			{ S::kOptStyle, S::kOptStyleSub, { Tr(l, S::kStyleLine), Tr(l, S::kStyleCandles) }, m_settings.candles ? 1 : 0 },
+			{ S::kOptLogos, S::kOptLogosSub, { Tr(l, S::kLogoColor), Tr(l, S::kLogoMono) }, m_settings.colorLogos ? 0 : 1 },
 			{ S::kOptTicker, S::kOptTickerSub, { Tr(l, S::kOn), Tr(l, S::kOff) }, m_settings.ticker ? 0 : 1 },
 			{ S::kOptWidget, S::kOptWidgetSub, { Tr(l, S::kOn), Tr(l, S::kOff) }, m_settings.widget ? 0 : 1 },
 			{ S::kOptReset, S::kOptResetSub, {}, -1 },
