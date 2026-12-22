@@ -17,7 +17,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.5.4";
+	inline constexpr const char* kVersion = "0.5.5";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -179,7 +179,13 @@ namespace Mammon
 			std::string text;
 			double      move = 0;
 			bool        hasMove = false;
-			int         kind = 0;  // 0 exchange news, 1 portfolio, 2 market, 3 movers
+			int         kind = 0;  // 0 exchange news, 2 market, 3 quotes
+			struct Quote
+			{
+				std::string name;
+				double      price = 0, pct = 0;
+			};
+			std::vector<Quote> quotes;  // kind 3: as many as fit on the line
 		};
 		std::vector<TickerItem> TickerItems() const;
 		bool                    TickerMoving() const;  // sliding in or scrolling

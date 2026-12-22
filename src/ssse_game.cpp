@@ -225,7 +225,12 @@ namespace
 			};
 			const char* fn = a_kind == History::kIntraday ? "GetIntradayPath" : a_kind == History::kCandles ? "GetSessionCandles" : "GetSessionCloses";
 			return Call(kMarketScript, fn, args, [a_stable, a_kind, a_count](const RE::BSScript::Variable& v) -> Answer {
-				auto values = Floats(v);
+				auto       values = Floats(v);
+				static int logged = 0;
+				if (logged < 6) {
+					++logged;
+					REX::INFO("SSSE: chart of company {} ({}) with {} numbers", a_stable, a_kind == History::kIntraday ? "day" : "sessions", values.size());
+				}
 				return [a_stable, a_kind, a_count, values = std::move(values)](Mammon::SsseMarket& m) { m.OnHistory(a_stable, a_kind, a_count, values); };
 			});
 		}

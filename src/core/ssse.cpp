@@ -630,9 +630,11 @@ namespace Mammon
 
 	bool SsseMarket::HistoryReady(int a_company, Range a_range) const
 	{
-		if (!m_have) return false;
-		return a_range == Range::kDay ? Find(a_company, SsseBridge::History::kIntraday, 0) != nullptr
-		                              : Find(a_company, SsseBridge::History::kCandles, 30) != nullptr;
+		// answered counts, even with nothing in it (a company without trades yet): the chart then shows what it has
+		if (!m_have || a_company < 0 || a_company >= int(m_snap.rows.size())) return false;
+		const int stable = m_snap.rows[std::size_t(a_company)].stable;
+		return a_range == Range::kDay ? m_series.count(SeriesId(stable, SsseBridge::History::kIntraday, 0)) > 0
+		                              : m_series.count(SeriesId(stable, SsseBridge::History::kCandles, 30)) > 0;
 	}
 
 	void SsseMarket::OnHeadline(int a_id, int a_target, const std::string& a_text)

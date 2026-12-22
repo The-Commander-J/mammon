@@ -574,6 +574,10 @@ namespace Mammon
 					const float y0 = Y(std::max(k.open, k.close)), y1 = Y(std::min(k.open, k.close));
 					c.Fill(int(cxk - bw / 2), int(y0), std::max(1, int(bw)), std::max(1, int(y1 - y0)), col);
 				}
+			} else {
+				// the exchange answered, but has no sessions for it yet
+				const std::string msg = Tr(l, S::kNoChart);
+				c.Spaced(ix + (iw - c.SpacedWidth(msg, g.F(10), g.F(2))) / 2, yy + chartH / 2 - g.S(8), msg, g.F(10), g.F(2), t.dim);
 			}
 		} else if (!hist.empty()) {
 			auto [lo, hi] = std::minmax_element(hist.begin(), hist.end());
@@ -841,7 +845,14 @@ namespace Mammon
             std::snprintf(buf, sizeof(buf), a_tpl, a_s.c_str());
             return std::string(buf);
 		};
-		std::vector<TickerItem> news, movers, depot, market;
+		std::vector<TickerItem> news, movers, market;
+		if (Loading() || m_market->State() != MarketState::kReady) {
+			// nothing to tell yet: only that it is loading
+			TickerItem it;
+			it.kind = 2;
+			it.text = Tr(l, S::kTickLoading);
+			return { it };
+		}
 
 		// the exchange's own headlines (live), or a few words on the big movers (demo)
 		for (const auto& h : m_market->Headlines()) {
@@ -865,24 +876,19 @@ namespace Mammon
 				news.push_back(std::move(it));
 			}
 		}
-		// the big movers
-		for (const auto& [ci, pct] : big) {
-			TickerItem it;
-			it.text = cos[std::size_t(ci)].name;
-			it.move = pct, it.hasMove = true, it.kind = 3;
-			movers.push_back(std::move(it));
-		}
-		// the portfolio: the largest positions
+		// quotes: the biggest moves first, as many on a line as fit (two lines of them)
 		{
-			std::vector<std::pair<double, int>> pos;
-			for (const auto& [ci, hd] : m_market->Holdings())
-				if (hd.qty > 0 && ci >= 0 && ci < int(cos.size())) pos.emplace_back(m_market->QuoteOf(ci).price * hd.qty, ci);
-			std::sort(pos.rbegin(), pos.rend());
-			for (std::size_t k = 0; k < pos.size() && k < 3; ++k) {
+			std::vector<std::pair<double, int>> all;
+			for (int i = 0; i < int(cos.size()); ++i) all.emplace_back(std::fabs(m_market->QuoteOf(i).ChangePct()), i);
+			std::sort(all.rbegin(), all.rend());
+			for (std::size_t page = 0; page < 2 && page * 8 < all.size(); ++page) {
 				TickerItem it;
-				it.text = fmt(Tr(l, S::kTickDepot), cos[std::size_t(pos[k].second)].name);
-				it.move = m_market->QuoteOf(pos[k].second).ChangePct(), it.hasMove = true, it.kind = 1;
-				depot.push_back(std::move(it));
+				it.kind = 3;
+				for (std::size_t k = page * 8; k < all.size() && k < page * 8 + 8; ++k) {
+					const auto q = m_market->QuoteOf(all[k].second);
+					it.quotes.push_back({ cos[std::size_t(all[k].second)].name, q.price, q.ChangePct() });
+				}
+				movers.push_back(std::move(it));
 			}
 		}
 		// the market: open or closed, how many rose, day highs and lows
@@ -923,13 +929,13 @@ namespace Mammon
 				++marks;
 			}
 		}
-		// mixed: news, a mover, the portfolio, the market, and again
+		// mixed: news, quotes, the market, and again
 		std::vector<TickerItem> out;
-		std::vector<TickerItem>* groups[4] = { &news, &movers, &depot, &market };
-		std::size_t              at[4] = {};
+		std::vector<TickerItem>* groups[3] = { &news, &movers, &market };
+		std::size_t              at[3] = {};
 		for (bool any = true; any;) {
 			any = false;
-			for (int gi = 0; gi < 4; ++gi)
+			for (int gi = 0; gi < 3; ++gi)
 				if (at[gi] < groups[gi]->size()) {
 					out.push_back((*groups[gi])[at[gi]++]);
 					any = true;
@@ -960,6 +966,29 @@ namespace Mammon
 		const auto items = TickerItems();
 		if (items.empty()) return;
 		const auto&       it = items[m_tickerIdx % items.size()];
+		const int64_t     el0 = m_host.NowMs() - m_tickerAt;
+		if (it.kind == 3) {
+			// quotes side by side, as many as fit: name, price, move
+			m_tickerOverflow = 0;
+			m_tickerLen = 6000;
+			const float in = std::clamp(float(el0) / 400.0f, 0.0f, 1.0f), ease = 1.0f - (1.0f - in) * (1.0f - in);
+			const int   py = ty + int((1.0f - ease) * float(h));
+			c.Clip(y + std::max(1, g.S(2)), y + h - std::max(1, g.S(2)));
+			int px = tx;
+			for (std::size_t k = 0; k < it.quotes.size(); ++k) {
+				const auto&       qt = it.quotes[k];
+				const std::string price = Num(l, qt.price);
+				const std::string mv = std::string(qt.pct >= 0 ? "\xE2\x96\xB2 " : "\xE2\x96\xBC ") + Pct(l, std::fabs(qt.pct), false);
+				const std::string sep = k ? "   \xC2\xB7   " : "";
+				const int need = c.TextWidth(sep + qt.name + "  " + price + "  " + mv, g.F(11));
+				if (px + need > tx + avail) break;
+				px += c.Text(px, py, sep + qt.name + "  ", g.F(11), t.signInk, ease);
+				px += c.Text(px, py, price + "  ", g.F(11), Hex(0xFFFFFF), ease);
+				px += c.Text(px, py, mv, g.F(11), qt.pct >= 0 ? Hex(0x7BE495) : Hex(0xFF9A80), ease);
+			}
+			c.NoClip();
+			return;
+		}
 		const std::string mv = it.hasMove ? std::string(it.move >= 0 ? "\xE2\x96\xB2 " : "\xE2\x96\xBC ") + Pct(l, std::fabs(it.move), false) : std::string();
 		const std::string dot = it.kind == 0 ? "\xE2\x97\x8F " : "";
 		const int         dw = dot.empty() ? 0 : c.TextWidth(dot, g.F(11));

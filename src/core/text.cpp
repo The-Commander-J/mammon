@@ -156,6 +156,8 @@ namespace Mammon
 			{ S::kWatchOff, "%s ist nicht mehr auf der Merkliste.", "%s left your watchlist." },
 			{ S::kUp, "%s legt %s zu", "%s up %s" },
 			{ S::kTickWorld, "WELT", "WORLD" },
+			{ S::kTickLoading, "Die B\xC3\xB6rse wird geladen \xE2\x80\xA6", "Loading the exchange \xE2\x80\xA6" },
+			{ S::kNoChart, "NOCH KEIN VERLAUF", "NO HISTORY YET" },
 			{ S::kTickDepot, "Ihr Depot: %s", "Your portfolio: %s" },
 			{ S::kTickOpen, "B\xC3\xB6rse ge\xC3\xB6" "ffnet, Handel bis %s UT", "Exchange open, trading until %s UT" },
 			{ S::kTickClosed, "B\xC3\xB6rse geschlossen, \xC3\xB6" "ffnet in %s", "Exchange closed, opens in %s" },
