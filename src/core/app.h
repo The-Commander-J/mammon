@@ -5,10 +5,12 @@
 #pragma once
 
 #include "core/canvas.h"
+#include "core/ledger.h"
 #include "core/market.h"
 #include "core/text.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -17,7 +19,7 @@
 namespace Mammon
 {
 	inline constexpr const char* kAppId = "commanderj.mammon";
-	inline constexpr const char* kVersion = "0.5.8";
+	inline constexpr const char* kVersion = "0.6.0";
 
 	// the phone's event numbers (StarPhoneAPI.h)
 	enum EventType { kOpen = 1, kClose = 2, kLink = 3, kKey = 4, kLanguage = 5, kPhone = 6, kText = 7, kDialog = 8, kTimer = 9 };
@@ -100,6 +102,9 @@ namespace Mammon
 		bool            Animating() const;
 		bool            ChartLoading() const;  // the chart on screen still waits for its data
 		const std::set<std::string>& Watch() const { return m_watch; }
+		const Ledger&   Deals() const { return m_ledger; }
+		bool            PositionOpen() const { return m_pos; }
+		bool            DealsOpen() const { return m_dealsOpen; }
 
 		// tabs: 0 portfolio, 1 watchlist, 2 all, 3 .. 10 sectors, 11 options
 		static constexpr int kTabDepot = 0, kTabWatch = 1, kTabAll = 2, kTabFirstSector = 3, kTabOptions = 11, kTabCount = 12;
@@ -126,6 +131,11 @@ namespace Mammon
 			int         number = 0, hour = 0, minute = 0;
 			int         state = -1;  // -1 none, 0 running, 1 executed, 2 not executed
 			int64_t     started = 0, resolved = 0;
+			bool        archive = false;  // a past deal, opened from the deals
+			int         source = 0;       // Deal::Source
+			bool        feeKnown = true;
+			double      result = 0;
+			std::string when;  // date and time of a past deal
 		};
 
 		struct Layout;
@@ -153,6 +163,16 @@ namespace Mammon
 		bool DetailButtonOk(int a_btn) const;
 		bool KeyOrder(int a_key);
 		bool KeyOptions(int a_key);
+		bool KeyPosition(int a_key);
+		bool KeyDeals(int a_key);
+		void OpenDealReceipt(const Deal& a_deal, int a_number);
+		// the deals: what the app did itself, and what changed elsewhere since it last looked
+		void LoadDeals();
+		void SaveDeals();
+		void BookDeal(int a_company, int a_qty, double a_total, double a_fee);
+		void SyncDeals();
+		std::vector<const Deal*> PositionDeals() const;  // of the company on the position page, newest first
+		std::vector<const Deal*> FilteredDeals() const;  // the deals list with its filter, newest first
 		void OpenReceipt(const TradeResult& a_r);
 		void UpdateAnim();  // the fast timer runs while something moves
 		void StopTickIfIdle();  // the app is closed: the slow timer stops once the market has what it needs
@@ -172,6 +192,9 @@ namespace Mammon
 		void DrawReceipt(Canvas& c, const Theme& t, const Layout& g);
 		void DrawPendingRow(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
 		void DrawTicker(Canvas& c, const Theme& t, const Layout& g);
+		void DrawPosition(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
+		void DrawDeals(Canvas& c, const Theme& t, const Layout& g, int x, int y, int w, int h);
+		void DrawDealRow(Canvas& c, const Theme& t, const Layout& g, const Deal& d, int x, int y, int w, int h, bool sel, bool withName);
 
 		// the news line: one item at a time, sliding in; a long one scrolls through before the next
 		struct TickerItem
@@ -213,6 +236,19 @@ namespace Mammon
 		Order            m_order;
 		Receipt          m_receipt;
 		bool             m_anim = false;
+
+		Ledger                          m_ledger;
+		std::map<std::string, Holding> m_seen;  // the shares as the app last saw them
+		bool                            m_seenValid = false;
+		int                             m_syncAfter = 0;  // deals are compared only once the market sent news after this
+		bool                            m_depotBtn = false;  // the "deals" button above the portfolio table has the focus
+		bool                            m_pos = false;       // the position page of the selected portfolio row
+		int                             m_posCompany = -1;
+		int                             m_posFocus = 2;  // 0 buy, 1 sell, 2 the deals list
+		int                             m_posRow = 0, m_posTop = 0;
+		bool                            m_dealsOpen = false;  // the list of all deals
+		int                             m_dealFilter = 0;     // 0 all, 1 buys, 2 sells, 3 the last 30 days
+		int                             m_dealRow = 0, m_dealTop = 0, m_dealRowsVisible = 6, m_posRowsVisible = 3;
 
 		std::string m_toast;
 		bool        m_toastError = false;

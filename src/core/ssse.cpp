@@ -199,6 +199,7 @@ namespace Mammon
 			return;
 		}
 		m_failed = false;
+		++m_snapCount;
 		m_snap = std::move(s);
 		m_have = true;
 		m_snapTime = m_time;

@@ -114,6 +114,8 @@ namespace Mammon
 		virtual bool TakeTrade(TradeNotice& /*a_out*/) { return false; }
 		// everything the screens need has come (prices and names); a_done / a_total: how far loading is
 		virtual bool Loaded() const { return true; }
+		// how many times the other mod sent its prices and portfolio (the shares are compared only on fresh news)
+		virtual int Snapshots() const { return 0; }
 		// the exchange's own news, newest first (live only)
 		struct Headline
 		{

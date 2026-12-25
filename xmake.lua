@@ -2,7 +2,7 @@
 includes("lib/commonlibsf")
 
 set_project("Mammon")
-set_version("0.5.8")
+set_version("0.6.0")
 set_languages("c++23")
 set_warnings("allextra")
 
@@ -13,7 +13,7 @@ add_requires("stb")  -- stb_truetype: text; stb_image: coloured logos; stb_image
 -- the app core: market, texts, drawing (no game headers; also used by the test)
 local core_files = { "src/core/util.cpp", "src/core/canvas.cpp", "src/core/market.cpp", "src/core/text.cpp",
                      "src/core/app.cpp", "src/core/view.cpp", "src/core/ssse.cpp",
-                     "src/core/brand.cpp" }
+                     "src/core/brand.cpp", "src/core/ledger.cpp" }
 
 target("Mammon")
     add_rules("commonlibsf.plugin", {

@@ -36,6 +36,10 @@ namespace Mammon
 		kRcTitle, kRcNo, kRcRunning, kRcDone, kRcFailed, kRcSecurity, kRcPrice, kRcTime, kRcVenue, kRcNoteRunning, kRcNoteDone,
 		kRcNoteFailed, kKeyClose, kPendingRow, kRcWaited,
 		kLoadTitle, kLoadConnect, kLoadNames, kLoadHint, kOptStyle, kOptStyleSub, kStyleLine, kStyleCandles, kTickLoading, kNoChart, kTickWorld, kTickDepot, kTickOpen, kTickClosed, kTickBreadth, kTickHigh, kTickLow, kFlavorUp1, kFlavorUp2, kFlavorUp3, kFlavorDown1, kFlavorDown2, kFlavorDown3, kLoadPrices, kLoadSeconds, kChartLoading, kOptLogos, kOptLogosSub, kLogoColor, kLogoMono, kOptEnter, kKeyOpenOpt,
+		kDeals, kDealBuy, kDealSell, kDealTaken, kSrcPhone, kSrcTerminal, kSrcTaken, kSrcPhoneLong, kSrcTerminalLong, kSrcTakenLong,
+		kResult, kFilterAll, kFilterBuys, kFilterSells, kFilter30, kSumFees, kSumRealised, kColDate, kColKind, kColAmount,
+		kPosPrice, kPosOpen, kPosRealised, kPosFees, kPosSince, kPosChart, kPosNoDeals, kNoDeals, kKeySide, kKeyReceipt, kKeyFilter,
+		kRcArchive, kRcTaken, kRcSource, kRcWhen, kRcNotePhone, kRcNoteTerminal, kRcNoteTaken, kDealFee,
 	};
 
 	struct Lang

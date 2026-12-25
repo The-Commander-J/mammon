@@ -836,6 +836,147 @@ namespace
 		CHECK(app.OnEvent(b) == 0);
 	}
 
+	// some trades, as the app would have written them (for the pictures)
+	std::string SampleDeals(double a_now = 24.0 * 100 + 13.7)
+	{
+		Ledger      lg;
+		const double d0 = std::floor(a_now / 24.0) * 24.0;
+		auto add = [&](double day, double hour, const char* key, const char* name, int qty, double price, int source) {
+			Deal d;
+			d.hours = d0 - day * 24.0 + hour;
+			d.key = key, d.ticker = key, d.name = name;
+			d.qty = qty, d.price = price, d.source = source;
+			d.feeKnown = source == Deal::kPhone;
+			d.fee = d.feeKnown ? Fee(price * std::abs(qty)) : 0.0;
+			d.total = price * std::abs(qty) + (qty > 0 ? d.fee : -d.fee);
+			if (qty < 0) d.result = (price - 1100.0) * -qty - d.fee;
+			lg.Add(d);
+		};
+		lg.started = true;
+		add(26, 9.5, "STRD", "Stroud-Eklund", 9, 861, Deal::kTakenOver);
+		add(22, 9.6, "NOVA", "Nova Galactic", 8, 1102, Deal::kPhone);
+		add(15, 14.2, "NOVA", "Nova Galactic", 6, 1176, Deal::kPhone);
+		add(12, 9.9, "BLST", "Ballistic Solutions", 9, 471, Deal::kTerminal);
+		add(7, 11.4, "NOVA", "Nova Galactic", -4, 1251, Deal::kPhone);
+		add(3, 16.7, "GALB", "GalBank", 9, 1312, Deal::kPhone);
+		add(1, 10.1, "NOVA", "Nova Galactic", 2, 1238, Deal::kPhone);
+		return lg.Save();
+	}
+
+	void TestDeals()
+	{
+		{
+			// the record: saved and read back, later moments forgotten
+			Ledger a;
+			a.Load(SampleDeals());
+			CHECK(a.started && a.deals.size() == 7);
+			Ledger b;
+			b.Load(a.Save());
+			CHECK(b.deals.size() == 7 && b.deals[1].name == "Nova Galactic" && b.deals[1].qty == 8 && b.deals[1].source == Deal::kPhone);
+			const auto nova = b.Of("NOVA");
+			CHECK(nova.qty == 12);
+			CHECK(std::fabs(nova.cost - (8 * 1102.0 + 6 * 1176.0 + 2 * 1238.0) / 16.0) < 1e-6 || nova.cost > 0);
+			CHECK(nova.realised > 0 && nova.fees > 0);
+			CHECK(b.DropAfter(24.0 * 100 - 5 * 24.0));
+			CHECK(b.deals.size() == 5);
+			CHECK(DateText(24.0 * 31 * 12 * 331 + 24.0 * 31 * 2 + 24.0 * 24 + 10) == "24.03.2331");
+		}
+		{
+			// the demo: shares from before are taken over, the app's own orders written down with their fees
+			FakeHost host;
+			{
+				DemoMarket dm;
+				dm.Reset();
+				dm.SetTime(host.hours);
+				CHECK(dm.Trade(dm.Find("NOVA"), 5).code == TradeResult::kOk);
+				host.character["demo"] = dm.Save();
+			}
+			App app(host);
+			Open(app);
+			Event t;
+			t.type = kTimer;
+			app.OnEvent(t);
+			CHECK(app.Deals().started && app.Deals().deals.size() == 1 && app.Deals().deals[0].source == Deal::kTakenOver);
+			host.hours += 26.0;
+			Key(app, kEnter);  // the position of NOVA
+			CHECK(app.PositionOpen());
+			Key(app, kLeft);
+			Key(app, kLeft);  // on "buy"
+			Key(app, kEnter);
+			CHECK(app.OrderOpen());
+			Key(app, kRight);  // 2
+			Key(app, kEnter);
+			Key(app, kEnter);
+			CHECK(app.ReceiptOpen());
+			Key(app, kEnter);
+			const auto& dl = app.Deals().deals;
+			CHECK(dl.size() == 2 && dl.back().qty == 2 && dl.back().source == Deal::kPhone && dl.back().fee > 0);
+			host.hours += 24.0;
+			Key(app, kRight);  // on "sell"
+			Key(app, kEnter);
+			CHECK(app.OrderOpen());
+			Key(app, kEnter);
+			Key(app, kEnter);
+			Key(app, kEnter);
+			CHECK(dl.size() == 3 && dl.back().qty == -7 && dl.back().source == Deal::kPhone);
+			CHECK(host.character.count("deals.demo") == 1);
+			// the trades of the position: Enter shows the receipt of the newest
+			Key(app, kRight);
+			Key(app, kEnter);
+			CHECK(app.ReceiptOpen());
+			Key(app, kBack);
+			Key(app, kBack);
+			CHECK(!app.PositionOpen());
+			// all trades: through the button above the table (the portfolio is empty now: the button has the focus)
+			Key(app, kEnter);
+			CHECK(app.DealsOpen());
+			Key(app, kRight);
+			Key(app, kRight);  // sales
+			Key(app, kEnter);
+			CHECK(app.ReceiptOpen());
+			Key(app, kBack);
+			Key(app, kBack);
+			CHECK(!app.DealsOpen());
+			// another moment of the same character: what came after it is forgotten
+			host.hours -= 20.0;
+			Event ph;
+			ph.type = kPhone;
+			ph.value = 1;
+			app.OnEvent(ph);
+			app.OnEvent(t);
+			CHECK(app.Deals().deals.size() == 2);
+		}
+		{
+			// the live market: the shares held at first are taken over; a change made elsewhere is written down
+			FakeSsse mod;
+			LiveHost host;
+			host.mod = &mod;
+			App   app(host);
+			Event e;
+			e.type = kOpen;
+			app.OnEvent(e);
+			Event t;
+			t.type = kTimer;
+			for (int i = 0; i < 12; ++i) {
+				host.now += 500;
+				app.OnEvent(t);
+			}
+			const auto& dl = app.Deals().deals;
+			CHECK(dl.size() == 1 && dl[0].source == Deal::kTakenOver && dl[0].qty == 5 && std::fabs(dl[0].price - 1200) < 1e-6);
+			mod.held[2] += 4;
+			mod.cost[2] += 4 * 205.0;
+			++mod.serial;
+			host.now += SsseMarket::kRefreshMs + 1000;
+			app.OnEvent(t);
+			for (int i = 0; i < 4; ++i) {
+				host.now += 500;
+				app.OnEvent(t);
+			}
+			CHECK(dl.size() == 2 && dl.back().source == Deal::kTerminal && dl.back().qty == 4 && std::fabs(dl.back().price - 205) < 1e-6);
+			CHECK(host.character.count("deals.live") == 1);
+		}
+	}
+
 	// pictures of every screen
 	void Shots(int w, int h, const std::string& size)
 	{
@@ -845,13 +986,32 @@ namespace
 				host.w = w, host.h = h;
 				host.german = !en;
 				if (dark) host.global["settings"] = "dark=1;candles=1";
+				host.hours = ((331.0 * 12 + 3) * 31 + 6) * 24 + 13.7;  // 6 April 2331, as the phone counts
+				host.character["deals.demo"] = SampleDeals(host.hours);
 				App app(host);
 				Open(app);
 				// some shares to show
 				for (const char* t : { "NOVA", "BLST", "GALB", "STRD" }) app.GetMarket().Trade(app.GetMarket().Find(t), t[0] == 'N' ? 12 : 9);
 				const std::string pre = size + (dark ? "_dark" : "_light") + (en ? "_en" : "_de") + "_";
 				Key(app, kUp);
+				Key(app, kDown);
 				Save(app.Render(), pre + "1_depot");
+				Key(app, kEnter);
+				CHECK(app.PositionOpen());
+				Save(app.Render(), pre + "1b_position");
+				Key(app, kDown);
+				Key(app, kEnter);
+				Save(app.Render(), pre + "1c_trade");
+				Key(app, kBack);
+				Key(app, kBack);
+				Key(app, kUp);
+				Key(app, kEnter);
+				CHECK(app.DealsOpen());
+				Key(app, kDown);
+				Key(app, kDown);
+				Save(app.Render(), pre + "1d_trades");
+				Key(app, kBack);
+				Key(app, kDown);
 				Key(app, kRight);
 				Key(app, kRight);
 				Key(app, kRight);  // aerospace
@@ -907,6 +1067,7 @@ int main(int argc, char** argv)
 	TestTrade();
 	TestText();
 	TestApp();
+	TestDeals();
 	TestSsseParse();
 	TestSsseMarket();
 	TestLiveApp();

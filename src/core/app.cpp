@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 
 namespace Mammon
 {
@@ -107,6 +108,240 @@ namespace Mammon
 				if (!t.empty() && (!demo || m_market->FindKey(t) >= 0)) m_watch.insert(t);
 		m_tab = m_settings.start == 0 ? kTabDepot : m_settings.start == 1 ? kTabAll : kTabWatch;
 		m_loaded = true;
+		LoadDeals();
+	}
+
+	// ---- deals ----
+
+	void App::LoadDeals()
+	{
+		std::string v;
+		m_ledger = Ledger{};
+		if (m_host.StoreGet(true, m_market->Demo() ? "deals.demo" : "deals.live", v)) m_ledger.Load(v);
+		// compared with the portfolio only once the market sent fresh news (its last news may be of another moment)
+		m_seenValid = false;
+		m_syncAfter = m_market->Snapshots();
+		m_pos = m_dealsOpen = false;
+	}
+
+	void App::SaveDeals()
+	{
+		const auto s = m_ledger.Save();
+		m_host.StoreSet(true, m_market->Demo() ? "deals.demo" : "deals.live", &s);
+	}
+
+	void App::BookDeal(int a_company, int a_qty, double a_total, double a_fee)
+	{
+		const auto& cs = m_market->Companies();
+		if (a_company < 0 || a_company >= int(cs.size()) || a_qty == 0) return;
+		const auto& co = cs[std::size_t(a_company)];
+		Deal        d;
+		d.hours = m_market->Time();
+		d.key = co.key, d.ticker = co.ticker, d.name = co.name;
+		d.qty = a_qty;
+		d.fee = a_fee;
+		d.total = a_total;
+		const int n = std::abs(a_qty);
+		d.price = a_qty > 0 ? (a_total - a_fee) / double(n) : (a_total + a_fee) / double(n);
+		d.source = Deal::kPhone;
+		// the average cost before it (selling does not change the average)
+		double avg = 0;
+		if (const auto s = m_seen.find(co.key); m_seenValid && s != m_seen.end()) avg = s->second.cost;
+		else if (const auto h = m_market->Holdings().find(a_company); h != m_market->Holdings().end()) avg = h->second.cost;
+		else avg = m_ledger.Of(co.key).cost;
+		if (a_qty < 0) d.result = (d.price - avg) * double(n) - a_fee;
+		// the portfolio may have shown it before the answer came: that one was this order
+		for (auto it = m_ledger.deals.rbegin(); it != m_ledger.deals.rend(); ++it)
+			if (it->source == Deal::kTerminal && it->key == co.key && it->qty == a_qty && d.hours - it->hours < 1.0) {
+				m_ledger.deals.erase(std::next(it).base());
+				break;
+			}
+		m_ledger.Add(d);
+		if (m_seenValid) {
+			auto& s = m_seen[co.key];
+			if (a_qty > 0) s.cost = (s.cost * double(s.qty) + d.price * double(a_qty)) / double(s.qty + a_qty);
+			s.qty += a_qty;
+			if (s.qty <= 0) m_seen.erase(co.key);
+		}
+		SaveDeals();
+	}
+
+	void App::SyncDeals()
+	{
+		const bool demo = m_market->Demo();
+		if (!m_market->Loaded() || m_market->Companies().empty() || m_market->State() != MarketState::kReady) return;
+		if (!demo && m_market->Snapshots() <= m_syncAfter) return;
+		if (m_market->Waiting() && m_receipt.state == 0) return;  // an order on its way: wait for its answer
+		const auto& cs = m_market->Companies();
+		std::map<std::string, std::pair<int, Holding>> now;  // key -> (company, holding)
+		for (const auto& [ci, h] : m_market->Holdings())
+			if (ci >= 0 && ci < int(cs.size()) && h.qty > 0) now[cs[std::size_t(ci)].key] = { ci, h };
+		bool changed = false;
+		const double t = m_market->Time();
+		if (!m_seenValid) {
+			// a deal after now belongs to a later moment of this character
+			changed = m_ledger.DropAfter(t);
+			if (m_ledger.deals.empty()) m_ledger.started = false;
+			if (!m_ledger.started) {
+				// the shares held when the record begins
+				for (const auto& [key, ch] : now) {
+					const auto& co = cs[std::size_t(ch.first)];
+					Deal        d;
+					d.hours = t, d.key = key, d.ticker = co.ticker, d.name = co.name;
+					d.qty = ch.second.qty, d.price = ch.second.cost, d.total = ch.second.cost * double(ch.second.qty);
+					d.source = Deal::kTakenOver, d.feeKnown = false;
+					m_ledger.Add(d);
+				}
+				m_ledger.started = true;
+				changed = true;
+			}
+			m_seen.clear();
+			for (const auto& [key, p] : m_ledger.All())
+				if (p.qty > 0) m_seen[key] = Holding{ p.qty, p.cost };
+			m_seenValid = true;
+		}
+		if (!demo) {
+			// what changed elsewhere (at an exchange terminal)
+			std::set<std::string> keys;
+			for (const auto& [k, v] : now) keys.insert(k);
+			for (const auto& [k, v] : m_seen) keys.insert(k);
+			for (const auto& key : keys) {
+				const auto n = now.find(key);
+				const auto s = m_seen.find(key);
+				const int  qn = n != now.end() ? n->second.second.qty : 0, qs = s != m_seen.end() ? s->second.qty : 0;
+				if (qn == qs) continue;
+				const int ci = n != now.end() ? n->second.first : m_market->FindKey(key);
+				if (ci < 0) continue;
+				const auto& co = cs[std::size_t(ci)];
+				const double avgS = s != m_seen.end() ? s->second.cost : 0, avgN = n != now.end() ? n->second.second.cost : 0;
+				const double quote = m_market->QuoteOf(ci).price;
+				Deal         d;
+				d.hours = t, d.key = key, d.ticker = co.ticker, d.name = co.name;
+				d.qty = qn - qs;
+				d.source = Deal::kTerminal, d.feeKnown = false;
+				if (d.qty > 0) {
+					// the price from what the shares cost now and before
+					d.price = (avgN * double(qn) - avgS * double(qs)) / double(d.qty);
+					if (!(d.price > 0)) d.price = quote;
+				} else {
+					d.price = quote;
+					d.result = (d.price - avgS) * double(-d.qty);
+				}
+				d.total = d.price * double(std::abs(d.qty));
+				m_ledger.Add(d);
+				changed = true;
+			}
+		}
+		m_seen.clear();
+		for (const auto& [key, ch] : now) m_seen[key] = ch.second;
+		if (changed) SaveDeals();
+	}
+
+	std::vector<const Deal*> App::PositionDeals() const
+	{
+		std::vector<const Deal*> out;
+		const auto& cs = m_market->Companies();
+		if (m_posCompany < 0 || m_posCompany >= int(cs.size())) return out;
+		const auto& key = cs[std::size_t(m_posCompany)].key;
+		for (auto it = m_ledger.deals.rbegin(); it != m_ledger.deals.rend(); ++it)
+			if (it->key == key) out.push_back(&*it);
+		return out;
+	}
+
+	std::vector<const Deal*> App::FilteredDeals() const
+	{
+		std::vector<const Deal*> out;
+		const double now = m_market->Time();
+		for (auto it = m_ledger.deals.rbegin(); it != m_ledger.deals.rend(); ++it) {
+			if (m_dealFilter == 1 && !(it->qty > 0 && it->source != Deal::kTakenOver)) continue;
+			if (m_dealFilter == 2 && it->qty > 0) continue;
+			if (m_dealFilter == 3 && now - it->hours > 30.0 * 24.0) continue;
+			out.push_back(&*it);
+		}
+		return out;
+	}
+
+	void App::OpenDealReceipt(const Deal& a_d, int a_number)
+	{
+		Receipt rc;
+		rc.open = true;
+		rc.archive = true;
+		rc.company = m_market->FindKey(a_d.key);
+		rc.side = a_d.qty > 0 ? 0 : 1;
+		rc.qty = std::abs(a_d.qty);
+		rc.ticker = a_d.ticker, rc.name = a_d.name;
+		rc.price = a_d.price, rc.fee = a_d.fee, rc.total = a_d.total;
+		rc.value = a_d.price * double(rc.qty);
+		rc.source = a_d.source, rc.feeKnown = a_d.feeKnown, rc.result = a_d.result;
+		const auto g = GameDate::From(a_d.hours);
+		rc.hour = g.h, rc.minute = g.min;
+		rc.when = DateText(a_d.hours) + " \xC2\xB7 " + Clock(g.h, g.min) + " UT";
+		rc.number = a_number;
+		rc.state = 1;
+		rc.started = rc.resolved = m_host.NowMs() - 60000;  // drawn finished, no animation
+		m_receipt = rc;
+	}
+
+	bool App::KeyPosition(int a_key)
+	{
+		const auto deals = PositionDeals();
+		if (m_posCompany < 0 || m_posCompany >= int(m_market->Companies().size())) {
+			m_pos = false;
+			return true;
+		}
+		switch (a_key) {
+		case kBack: m_pos = false; return true;
+		case kLeft: m_posFocus = std::max(0, m_posFocus - 1); return true;
+		case kRight: m_posFocus = std::min(deals.empty() ? 1 : 2, m_posFocus + 1); return true;
+		case kUp:
+		case kDown:
+			if (deals.empty()) return true;
+			if (m_posFocus != 2) m_posFocus = 2;
+			else m_posRow = std::clamp(m_posRow + (a_key == kUp ? -1 : 1), 0, int(deals.size()) - 1);
+			if (m_posRow < m_posTop) m_posTop = m_posRow;
+			if (m_posRow >= m_posTop + m_posRowsVisible) m_posTop = m_posRow - m_posRowsVisible + 1;
+			return true;
+		case kEnter:
+			if (m_posFocus == 2) {
+				if (!deals.empty()) {
+					const int r = std::clamp(m_posRow, 0, int(deals.size()) - 1);
+					OpenDealReceipt(*deals[std::size_t(r)], int(deals[std::size_t(r)] - m_ledger.deals.data()) + 1);
+				}
+			} else if (!m_market->IsOpen()) {
+				Toast(Tr(L(), S::kErrClosed), true);
+			} else {
+				OpenOrder(m_posCompany, m_posFocus == 1 && m_market->Owned(m_posCompany) > 0 ? 1 : 0);
+			}
+			return true;
+		default: return false;
+		}
+	}
+
+	bool App::KeyDeals(int a_key)
+	{
+		const auto deals = FilteredDeals();
+		switch (a_key) {
+		case kBack: m_dealsOpen = false; return true;
+		case kLeft:
+		case kRight:
+			m_dealFilter = std::clamp(m_dealFilter + (a_key == kLeft ? -1 : 1), 0, 3);
+			m_dealRow = m_dealTop = 0;
+			return true;
+		case kUp:
+		case kDown:
+			if (deals.empty()) return true;
+			m_dealRow = std::clamp(m_dealRow + (a_key == kUp ? -1 : 1), 0, int(deals.size()) - 1);
+			if (m_dealRow < m_dealTop) m_dealTop = m_dealRow;
+			if (m_dealRow >= m_dealTop + m_dealRowsVisible) m_dealTop = m_dealRow - m_dealRowsVisible + 1;
+			return true;
+		case kEnter:
+			if (!deals.empty()) {
+				const int r = std::clamp(m_dealRow, 0, int(deals.size()) - 1);
+				OpenDealReceipt(*deals[std::size_t(r)], int(deals[std::size_t(r)] - m_ledger.deals.data()) + 1);
+			}
+			return true;
+		default: return false;
+		}
 	}
 
 	void App::SaveSettings()
@@ -201,6 +436,7 @@ namespace Mammon
 		if (a_tab != m_tab) m_optEntered = false;
 		m_tab = a_tab;
 		m_detail = false;
+		m_depotBtn = m_pos = m_dealsOpen = false;
 		const int n = int(Rows().size());
 		auto&     sel = m_sel[std::size_t(m_tab)];
 		sel = std::clamp(sel, 0, std::max(0, n - 1));
@@ -273,9 +509,11 @@ namespace Mammon
 			return;
 		}
 		const auto& co = m_market->Companies()[std::size_t(m_order.company)];
+		SyncDeals();  // the shares as they stand before this order
 		const auto  r = m_market->Trade(m_order.company, m_order.side == 0 ? m_order.qty : -m_order.qty);
 		switch (r.code) {
 		case TradeResult::kOk:
+			BookDeal(m_order.company, m_order.side == 0 ? m_order.qty : -m_order.qty, r.total, r.fee);
 			OpenReceipt(r);
 			m_host.Sound("ok");
 			m_order.open = false;
@@ -419,6 +657,7 @@ namespace Mammon
 			}
 			switch (n.result.code) {
 			case TradeResult::kOk:
+				BookDeal(n.company, n.qty, n.result.total, n.result.fee);
 				if (!(mine && rc.open)) Toast(Format(Tr(l, n.qty > 0 ? S::kBought : S::kSold), std::to_string(std::abs(n.qty)), tk, Credits(l, n.result.total)));
 				m_host.Sound("ok");
 				break;
@@ -435,6 +674,7 @@ namespace Mammon
 			}
 			changed = true;
 		}
+		SyncDeals();
 		if (changed) {
 			// rows can come and go with a new snapshot
 			if (m_order.open && m_order.company >= int(m_market->Companies().size())) m_order.open = false;
@@ -561,6 +801,33 @@ namespace Mammon
 	bool App::KeyBoard(int a_key)
 	{
 		if (m_detail) return KeyDetail(a_key);
+		if (m_tab == kTabDepot) {
+			// the portfolio: Up from the first row reaches the trades button above the table; Enter on a row opens
+			// the position with its trades
+			const int n = int(Rows().size());
+			if (n == 0) m_depotBtn = !m_ledger.deals.empty();
+			if (m_depotBtn) {
+				if (a_key == kDown && n > 0) {
+					m_depotBtn = false;
+					return true;
+				}
+				if (a_key == kEnter) {
+					m_dealsOpen = true;
+					m_dealRow = m_dealTop = 0;
+					return true;
+				}
+				if (a_key == kUp || a_key == kDown) return true;
+			} else if (a_key == kUp && m_sel[std::size_t(kTabDepot)] == 0) {
+				m_depotBtn = true;
+				return true;
+			} else if (a_key == kEnter && Selected() >= 0) {
+				m_pos = true;
+				m_posCompany = Selected();
+				m_posRow = m_posTop = 0;
+				m_posFocus = PositionDeals().empty() ? 0 : 2;
+				return true;
+			}
+		}
 		switch (a_key) {
 		case kUp: Move(-1); return true;
 		case kDown: Move(1); return true;
@@ -651,6 +918,7 @@ namespace Mammon
 			StopTickIfIdle();
 			return 0;
 		case kPhone:
+			if (a_ev.value == 1 && m_loaded) LoadDeals();  // another character or moment: its own trades
 			if (a_ev.value == 1 && !m_loaded) {
 				LoadState();
 				if (!m_market->Demo()) {
@@ -694,6 +962,9 @@ namespace Mammon
 		case kDialog:
 			if (a_ev.target == "reset" && a_ev.value == 0) {
 				m_market->Reset();
+				m_ledger = Ledger{};
+				m_seenValid = false;
+				SaveDeals();
 				SaveDemo();
 				UpdateWidget();
 				SetTab(m_tab);
@@ -710,6 +981,8 @@ namespace Mammon
 					used = true;
 				} else if (m_order.open) used = KeyOrder(a_ev.key);
 				else if (m_tab == kTabOptions) used = KeyOptions(a_ev.key);
+				else if (m_dealsOpen) used = KeyDeals(a_ev.key);
+				else if (m_pos) used = KeyPosition(a_ev.key);
 				else used = KeyBoard(a_ev.key);
 				if (used) {
 					Refresh();

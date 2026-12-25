@@ -106,6 +106,7 @@ namespace Mammon
 		bool        Waiting() const override;
 		bool        TakeTrade(TradeNotice& a_out) override;
 		bool        Loaded() const override;
+		int         Snapshots() const override { return m_snapCount; }
 		std::vector<Headline> Headlines() const override;
 		int         CloseHour() const override;
 		int64_t     FirstWait() const override;
@@ -212,7 +213,7 @@ namespace Mammon
 		std::set<int>               m_dirty;         // books to write
 		double                      m_bookEpoch = 0;
 		bool                        m_booksReady = false;
-		int                         m_lastSession = 0, m_booksLoaded = 0;
+		int                         m_lastSession = 0, m_booksLoaded = 0, m_snapCount = 0;
 		int64_t                     m_lastAnswer = -1000000;  // the last chart that came
 		StoreGetFn                  m_storeGet;
 		StoreSetFn                  m_storeSet;
